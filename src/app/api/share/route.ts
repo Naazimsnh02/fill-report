@@ -27,7 +27,7 @@ export async function POST(req: Request) {
   if (toSec - fromSec > 30 * 86_400 || toSec > Date.now() / 1000 + 60 || fromSec >= toSec)
     return NextResponse.json({ error: "Invalid window", code: "bad_window" }, { status: 400 });
   try {
-    const card = await buildShareCard(wallet, fromSec, toSec);
+    const card = await buildShareCard(wallet, fromSec, toSec, { verifiedOwner: true });
     return NextResponse.json({ url: `/s/${signShareCard(card)}` });
   } catch (err) {
     return errorResponse(err);

@@ -28,14 +28,19 @@ async function Card({ params }: { params: Promise<{ token: string }> }) {
     ["Sandwich extraction (lower bound)", c.sandwichUsd],
     ["Priority + base fees", c.feesUsd],
     ["Tips", c.tipsUsd],
+    ...(c.terminalUsd !== undefined ? ([["Terminal & protocol fees", c.terminalUsd]] as [string, number][]) : []),
   ];
   return (
     <div className="panel p-6 sm:p-8">
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
         <span className="num">{shortAddr(c.wallet, 6)}</span>
-        <span className="inline-flex items-center gap-1.5 text-emerald-400">
-          <BadgeCheck aria-hidden className="size-4" /> Owner verified with Sign-In With Solana
-        </span>
+        {c.verifiedOwner ? (
+          <span className="inline-flex items-center gap-1.5 text-emerald-400">
+            <BadgeCheck aria-hidden className="size-4" /> Owner verified with Sign-In With Solana
+          </span>
+        ) : (
+          <span className="text-faint">Sample card · not created by the wallet&apos;s owner</span>
+        )}
       </div>
       <p className="mt-8 text-sm text-muted">
         Hidden cost of {c.swapsAnalysed} swaps · last {c.days} days · {c.swapsIncluded} with reliable prices

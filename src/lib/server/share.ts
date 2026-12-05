@@ -18,12 +18,15 @@ export interface ShareCard {
   sandwichUsd: number;
   feesUsd: number; // priority + base
   tipsUsd: number;
+  /** Terminal & protocol fees (absent on cards created before this field existed). */
+  terminalUsd?: number;
   swapsAnalysed: number;
   swapsIncluded: number;
   volumeUsd: number;
   costBpsOfVolume: number | null;
   sandwiches: number;
-  verifiedOwner: true;
+  /** True when created by the wallet's owner after Sign-In With Solana; false for sample cards made with scripts/share-card.ts. */
+  verifiedOwner: boolean;
   createdAt: number;
   exp: number;
 }
@@ -31,7 +34,7 @@ export interface ShareCard {
 const PURPOSE = "share-card";
 const TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
-export async function buildShareCard(wallet: string, fromSec: number, toSec: number): Promise<ShareCard> {
+export async function buildShareCard(wallet: string, fromSec: number, toSec: number, opts: { verifiedOwner: boolean }): Promise<ShareCard> {
   const { swaps } = await loadSwaps(wallet, fromSec, toSec);
   const selected = swaps.slice(0, MAX_SWAPS);
   const solUsd = medianSolUsd(swaps);
@@ -53,12 +56,13 @@ export async function buildShareCard(wallet: string, fromSec: number, toSec: num
     sandwichUsd: s.breakdown.sandwichUsd,
     feesUsd: s.breakdown.priorityUsd + s.breakdown.baseFeeUsd,
     tipsUsd: s.breakdown.tipsUsd,
+    terminalUsd: s.breakdown.terminalFeeUsd,
     swapsAnalysed: s.swapsAnalysed,
     swapsIncluded: s.swapsIncluded,
     volumeUsd: s.volumeUsd,
     costBpsOfVolume: s.costBpsOfVolume,
     sandwiches: s.sandwiches.confirmed + s.sandwiches.probable,
-    verifiedOwner: true,
+    verifiedOwner: opts.verifiedOwner,
     createdAt: now,
     exp: now + TTL_MS,
   };

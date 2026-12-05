@@ -8,7 +8,7 @@ Built for the CoinGecko × Solana "Long Tail" hackathon, Trading & Financial Mar
 - **Demo video (3 min):** _added on submission_
 - **Methodology:** [METHODOLOGY.md](METHODOLOGY.md), also rendered in the app at `/methodology`
 
-![Report overview](readme-assets/report.png)
+![Report overview](readme-assets/report.jpg)
 
 ## Why it exists
 
@@ -31,7 +31,7 @@ Each is invisible on its own. Fill Report adds them up per wallet and shows **ho
 | **Fix it** | A real Jupiter swap with the recommended slippage cap, run through `simulateTransaction` against mainnet. **Labelled as a simulation; nothing is signed or sent** |
 | **Share** | Sign in with Solana (free message signing) to publish a signed share card with an OG image |
 
-![Sandwich evidence](readme-assets/sandwich.png)
+![Sandwich evidence](readme-assets/sandwich.jpg)
 
 ## Run it locally
 
@@ -113,7 +113,7 @@ CoinGecko onchain data is the backbone. The benchmark, the sandwich search and t
 
 The full list is in [METHODOLOGY.md](METHODOLOGY.md#8-limits-read-these).
 
-![Methodology and calibration](readme-assets/methodology.png)
+![Methodology and calibration](readme-assets/methodology.jpg)
 
 ## Architecture
 

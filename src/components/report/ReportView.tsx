@@ -146,7 +146,7 @@ export function ReportView({
           <>
             <HeroTotal summary={summary} totalSwaps={payload.swaps.length} pending={pending} onShowExcluded={showExcluded} />
             <StatGrid summary={summary} />
-            <div className="grid gap-6 lg:grid-cols-2">
+            <div className="grid gap-6 lg:grid-cols-2 [&>*]:min-w-0">
               <Recommendations recs={recs} fixItSlot={fixItSlot} />
               <WorstFills txs={summary.worst} rowsByTx={rowsByTx} tokens={payload.tokens} onSelect={setSelectedTx} />
             </div>
@@ -174,9 +174,9 @@ export function ReportView({
         <Logo />
         <div className="flex items-center gap-2">
           {shareSlot}
-          <Button variant="ghost" size="sm" onClick={() => setMethodologyOpen(true)}>
+          <Button variant="ghost" size="sm" onClick={() => setMethodologyOpen(true)} aria-label="Methodology">
             <BookOpen aria-hidden className="size-3.5" />
-            Methodology
+            <span className="hidden sm:inline">Methodology</span>
           </Button>
         </div>
       </nav>

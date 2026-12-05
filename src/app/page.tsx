@@ -18,7 +18,7 @@ export default function Home() {
           <a href="#how-it-works" className="hidden rounded-md text-[13px] text-muted transition-colors hover:text-fg sm:inline">
             How it works
           </a>
-          <a href="/methodology" className="rounded-md text-[13px] text-muted transition-colors hover:text-fg">
+          <a href="/methodology" className="hidden rounded-md text-[13px] text-muted transition-colors hover:text-fg sm:inline">
             Methodology
           </a>
           <ConnectButton />

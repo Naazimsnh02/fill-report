@@ -155,6 +155,8 @@ export function HopEvidence({
         )}
       </Block>
 
+      {candleChart && <Block title="Price around the fill">{candleChart}</Block>}
+
       <Block title="Sanity check: independent pool">
         {cc ? (
           <>
@@ -180,7 +182,6 @@ export function HopEvidence({
                 )}
               </Fact>
             </Facts>
-            {candleChart && <div className="mt-4">{candleChart}</div>}
           </>
         ) : (
           <p className="text-xs text-muted">No independent pool had a fresh 15 s candle at this time. The sanity check catches gross errors (wrong pool, bad prints); it is not a second benchmark.</p>

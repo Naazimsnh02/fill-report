@@ -97,7 +97,7 @@ export function ConnectButton({ className, days = 7 }: { className?: string; day
     label = (
       <>
         <WalletIcon aria-hidden className="size-4" />
-        Connect wallet
+        <span className="whitespace-nowrap">Connect wallet</span>
       </>
     );
   }

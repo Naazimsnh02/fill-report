@@ -17,6 +17,7 @@ export default async function Image({ params }: { params: Promise<{ token: strin
         ["Sandwiches", c.sandwichUsd, "#fb7185"],
         ["Fees", c.feesUsd, "#7dd3fc"],
         ["Tips", c.tipsUsd, "#c4b5fd"],
+        ...(c.terminalUsd !== undefined ? [["Terminal fees", c.terminalUsd, "#fb923c"]] : []),
       ]
     : [];
   return new ImageResponse(
@@ -24,7 +25,7 @@ export default async function Image({ params }: { params: Promise<{ token: strin
       <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", background: "#0a0b0d", color: "#e8eaee", padding: 64, fontFamily: "sans-serif" }}>
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 26, color: "#8b93a1" }}>
           <span style={{ color: "#e8eaee", fontWeight: 700 }}>Fill Report</span>
-          {c && <span>Verified owner · {short}</span>}
+          {c && <span>{c.verifiedOwner ? "Verified owner" : "Sample"} · {short}</span>}
         </div>
         {c ? (
           <div style={{ display: "flex", flexDirection: "column", marginTop: 60 }}>

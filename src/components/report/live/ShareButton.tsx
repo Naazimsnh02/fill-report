@@ -48,7 +48,7 @@ export function ShareButton({ wallet, fromSec, toSec }: { wallet: string; fromSe
 
   if (!isOwnerConnected) {
     return (
-      <p className="flex items-center gap-2 text-xs text-faint">
+      <p className="hidden items-center gap-2 text-xs text-faint sm:flex">
         <Share2 aria-hidden className="size-3.5" />
         Connect this wallet and sign in (free) to share its report.
       </p>
