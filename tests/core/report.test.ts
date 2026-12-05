@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { quantile, recommend, rollupSwap, summarise } from "@/lib/core/report";
+import { REC_PARAMS, quantile, recommend, rollupSwap, summarise } from "@/lib/core/report";
 import { computeReference, costLeg, gradeLeg } from "@/lib/core/reference";
 import type { SwapAnalysis } from "@/lib/core/types";
 import { PUMP, SOL, USDC, fees, leg, legAnalysis, oppAt, row, sameAt, sandwich, swap } from "./fixtures";
@@ -164,7 +164,8 @@ describe("summarise", () => {
     expect(s.swapsExcluded).toBe(2);
     expect(s.volumeUsd).toBe(1500);
     expect(s.excludedVolumeUsd).toBe(500);
-    expect(s.bandUsd).toBe(2);
+    // both rows two-sided → quadrature: √(1.5² + 0.5²)
+    expect(s.bandUsd).toBeCloseTo(Math.sqrt(2.5), 12);
     expect(s.sandwiches).toEqual({ confirmed: 1, probable: 1, unverified: 1 });
     expect(s.confidence).toEqual({ high: 1, medium: 2, low: 1 });
     expect(s.feesAvailable).toBe(2);
@@ -210,51 +211,90 @@ describe("summarise", () => {
 describe("recommend", () => {
   const LT = { inputToken: PUMP, outputToken: SOL };
   const MJ = { inputToken: SOL, outputToken: USDC };
+  const N = REC_PARAMS.minFallback;
+  /** Included, non-sandwiched fill with a price cost and no decoded quote. */
   const clean = (bps: number, tok = LT, tx?: string): SwapAnalysis => row({ swap: swap({ ...tok, txHash: tx }), priceCostBps: bps, sandwichUsd: 0 });
+  /** Fill with a decoded Jupiter quote. */
+  const jup = (shortfall: number, costBps: number, tok = LT, extra: Partial<SwapAnalysis> = {}): SwapAnalysis =>
+    row({
+      swap: swap({ ...tok, notionalUsd: 100 }),
+      priceCostBps: costBps,
+      sandwichUsd: 0,
+      fees: fees({ jupiter: { slippageBps: 100, platformFeeBps: 0, quotedOutRaw: "1000", receivedOutRaw: "999", shortfallVsQuoteBps: shortfall } }),
+      ...extra,
+    });
+  /** n values whose sorted p90 is easy to read: 0,…,0, then `top` as the last value. */
+  const spread = (n: number, top: number) => Array.from({ length: n }, (_, k) => (k === n - 1 ? top : k));
 
-  it("cap = clamp(roundUp25(1.5 × p90), 50, 1000) on ≥5 long-tail clean fills", () => {
-    // sorted [10,20,30,40,100]: p90 pos 3.6 → 40 + 60 × 0.6 = 76 → × 1.5 = 114 → ↑25 = 125
-    const recs = recommend([10, 20, 30, 40, 100].map((b) => clean(b)));
-    const cap = recs.find((r) => r.id === "slippage-cap")!;
-    expect(cap.slippageBps).toBe(125);
-    expect(cap.title).toBe("Cap slippage at 1.25% on long-tail tokens");
-    expect(cap.wouldHaveReverted).toEqual({ count: 0, savedUsd: 0, txs: [] });
+  it("quote basis, per scope: cap = clamp(roundUp25(1.5 × p90 shortfall), 50, 1000)", () => {
+    // long-tail shortfalls 0..8, 100 → sorted p90 at pos 8.1 → 8 + 92 × 0.1 = 17.2 → 25.8 → ↑25 = 50
+    // major shortfalls 0..8, 400 → p90 = 8 + 392 × 0.1 = 47.2 → 70.8 → ↑25 = 75
+    const rows = [...spread(10, 100).map((s) => jup(s, 600, LT)), ...spread(10, 400).map((s) => jup(s, 20, MJ))];
+    const caps = recommend(rows).filter((r) => r.id === "slippage-cap");
+    expect(caps.map((c) => [c.scope, c.slippageBps, c.basis])).toEqual([
+      ["long-tail", 50, "quote-shortfall"],
+      ["major", 75, "quote-shortfall"],
+    ]);
+    expect(caps[0].title).toBe("Cap slippage at 0.50% on long-tail tokens");
+    expect(caps[1].title).toBe("Cap slippage at 0.75% on SOL/stablecoin pairs");
+    expect(caps[0].detail).toMatch(/not in this sample/); // censoring disclosed
   });
 
-  it("negative costs clamp to 0 and the cap floors at 50 bps", () => {
-    // majors only → base = clean; sorted [0, 0, 10] → p90 pos 1.8 → 8 → 12 → ↑25 = 25 → clamp 50
-    const cap = recommend([clean(-50, MJ), clean(0, MJ), clean(10, MJ)]).find((r) => r.id === "slippage-cap")!;
-    expect(cap.slippageBps).toBe(50);
-    expect(cap.title).toBe("Cap slippage at 0.50%");
+  it("a scope needs ≥ minQuotes decoded quotes; price cost is never mixed into a quote-based cap", () => {
+    const rows = [...spread(REC_PARAMS.minQuotes - 1, 5).map((s) => jup(s, 900, LT)), ...spread(REC_PARAMS.minQuotes, 5).map((s) => jup(s, 20, MJ))];
+    const caps = recommend(rows).filter((r) => r.id === "slippage-cap");
+    expect(caps.map((c) => c.scope)).toEqual(["major"]);
+    expect(caps[0].slippageBps).toBe(50);
   });
 
-  it("the cap is capped at 1000 bps and exact multiples of 25 are not bumped", () => {
-    expect(recommend([1000, 1000, 1000].map((b) => clean(b, MJ)))[0].slippageBps).toBe(1000); // 1500 → 1000
-    expect(recommend([50, 50, 50].map((b) => clean(b, MJ)))[0].slippageBps).toBe(75); // 75 stays 75
+  it("fallback without enough quotes: pre-trade cost, labelled as an upper bound", () => {
+    // long-tail costs 0..8, 100 → p90 17.2 → 50 (floor)
+    const cap = recommend(spread(N, 100).map((b) => clean(b))).find((r) => r.id === "slippage-cap")!;
+    expect(cap.basis).toBe("pre-trade-cost");
+    expect(cap.scope).toBe("long-tail");
+    expect(cap.detail).toMatch(/upper bound/);
+    // fewer than minFallback long-tail → all clean fills
+    const all = recommend([...spread(N - 1, 10).map((b) => clean(b)), clean(10, MJ)]).find((r) => r.id === "slippage-cap")!;
+    expect(all.scope).toBe("all");
+    expect(all.title).toBe("Cap slippage at 0.50%");
+    expect(recommend(spread(N - 1, 10).map((b) => clean(b))).find((r) => r.id === "slippage-cap")).toBeUndefined();
   });
 
-  it("fewer than 3 clean included fills → no slippage recommendation; fewer than 5 long-tail → falls back to all clean", () => {
-    expect(recommend([clean(10), clean(20)]).find((r) => r.id === "slippage-cap")).toBeUndefined();
-    const cap = recommend([clean(10), clean(20), clean(30), clean(40), clean(400, MJ)]).find((r) => r.id === "slippage-cap")!;
-    // base = all 5 clean: sorted [10,20,30,40,400] → p90 = 40 + 360 × 0.6 = 256 → 384 → 400
-    expect(cap.slippageBps).toBe(400);
-    expect(cap.title).toBe("Cap slippage at 4.0%");
+  it("the cap is clamped to 1000 bps and exact multiples of 25 are not bumped", () => {
+    expect(recommend(Array.from({ length: N }, () => clean(1000)))[0].slippageBps).toBe(1000); // 1500 → 1000
+    expect(recommend(Array.from({ length: N }, () => clean(50)))[0].slippageBps).toBe(75); // 75 stays 75
   });
 
-  it("excluded and sandwiched fills are not part of the cap base; would-have-reverted lists sandwiched fills above the cap", () => {
+  it("would-have-reverted: judged against the quote (or extraction ÷ size without one), never against impact", () => {
+    const base = spread(10, 20).map((s) => jup(s, 600, LT)); // cap 50 bps
     const rows = [
-      ...[10, 20, 30, 40, 100].map((b) => clean(b)), // cap 125 (as above)
-      row({ swap: swap({ ...LT, txHash: "hit" }), priceCostBps: 200, sandwichUsd: 6 }), // > 125 → reverted
-      row({ swap: swap({ ...LT, txHash: "hitSmall" }), priceCostBps: 100, sandwichUsd: 1 }), // ≤ 125 → still fills
-      row({ swap: swap({ ...LT, txHash: "excl" }), priceCostBps: 5000, included: false, confidence: "low" }),
+      ...base,
+      // sandwiched with a quote: 80 bps below quote > 50 → reverted
+      jup(80, 900, LT, { swap: swap({ ...LT, txHash: "hitQuote", notionalUsd: 100 }), sandwichUsd: 0.8 }),
+      // sandwiched without a quote: 448 bps cost (impact elsewhere) but extraction $0.02 on $100 = 2 bps → fills
+      row({ swap: swap({ ...LT, txHash: "noQuote", notionalUsd: 100 }), priceCostBps: 448, sandwichUsd: 0.02 }),
+      // without a quote, extraction $1 on $100 = 100 bps > 50 → reverted
+      row({ swap: swap({ ...LT, txHash: "bigNoQuote", notionalUsd: 100 }), priceCostBps: 300, sandwichUsd: 1 }),
     ];
     const recs = recommend(rows);
     const cap = recs.find((r) => r.id === "slippage-cap")!;
-    expect(cap.slippageBps).toBe(125);
-    expect(cap.wouldHaveReverted).toEqual({ count: 1, savedUsd: 6, txs: ["hit"] });
+    expect(cap.slippageBps).toBe(50);
+    expect(cap.wouldHaveReverted!.txs.sort()).toEqual(["bigNoQuote", "hitQuote"]);
+    expect(cap.wouldHaveReverted!.savedUsd).toBeCloseTo(1.8, 10);
     const sand = recs.find((r) => r.id === "sandwich")!;
-    expect(sand.evidenceTxs).toEqual(["hit", "hitSmall"]);
-    expect(sand.title).toBe("2 fills were sandwiched (≥ $7.00 extracted)");
+    expect(sand.title).toBe("3 fills were sandwiched (≥ $1.82 extracted)");
+  });
+
+  it("sub-cent sandwich totals read '< $0.01'", () => {
+    const r = recommend([row({ swap: swap({ notionalUsd: 100 }), sandwichUsd: 0.004 })]).find((x) => x.id === "sandwich")!;
+    expect(r.title).toBe("1 fill was sandwiched (< $0.01 extracted)");
+  });
+
+  it("impact, not slippage: on-quote fills that still cost ≥ 300 bps vs the pre-trade price", () => {
+    const rows = [jup(-0.5, 596, LT, { impactUsd: 9 }), jup(3, 650, LT, { impactUsd: 4 }), jup(40, 700, LT), jup(2, 100, LT)];
+    const r = recommend(rows).find((x) => x.id === "impact")!;
+    expect(r.evidenceTxs).toHaveLength(2);
+    expect(r.title).toBe("2 fills lost $13.00 to price impact the quote already showed");
   });
 
   it("tips recommendation only above 10 bps; priority only counted when wallet pays", () => {
@@ -266,27 +306,20 @@ describe("recommend", () => {
   });
 });
 
-describe("recommend — quote-shortfall basis", () => {
-  const jup = (shortfall: number, costBps: number): SwapAnalysis =>
+describe("recommend — merging scopes", () => {
+  const jup = (shortfall: number, tok: { inputToken: string; outputToken: string }): SwapAnalysis =>
     row({
-      swap: swap({ inputToken: PUMP, outputToken: SOL }),
-      priceCostBps: costBps,
+      swap: swap({ ...tok, notionalUsd: 100 }),
+      priceCostBps: 10,
       sandwichUsd: 0,
       fees: fees({ jupiter: { slippageBps: 100, platformFeeBps: 0, quotedOutRaw: "1000", receivedOutRaw: "999", shortfallVsQuoteBps: shortfall } }),
     });
-
-  it("sizes the cap from Jupiter shortfall vs quote when ≥5 quotes were decoded, ignoring impact in price cost", () => {
-    // shortfalls [0,1,2,3,40] → p90 = 3 + 37 × 0.6 = 25.2 → 37.8 → ↑25 = 50; price costs (600 bps) are not used
-    const cap = recommend([0, 1, 2, 3, 40].map((s) => jup(s, 600))).find((r) => r.id === "slippage-cap")!;
-    expect(cap.basis).toBe("quote-shortfall");
-    expect(cap.slippageBps).toBe(50);
-    expect(cap.title).toBe("Cap slippage at 0.50%");
-    expect(cap.detail).toMatch(/quoted output/);
-  });
-
-  it("falls back to pre-trade cost with fewer than 5 decoded quotes", () => {
-    const cap = recommend([0, 1, 2].map((s) => jup(s, 100))).find((r) => r.id === "slippage-cap")!;
-    expect(cap.basis).toBe("pre-trade-cost");
-    expect(cap.slippageBps).toBe(150);
+  it("identical caps in both scopes collapse into one unscoped recommendation", () => {
+    const rows = [...Array.from({ length: 10 }, (_, k) => jup(k, { inputToken: PUMP, outputToken: SOL })), ...Array.from({ length: 10 }, (_, k) => jup(k, { inputToken: SOL, outputToken: USDC }))];
+    const caps = recommend(rows).filter((r) => r.id === "slippage-cap");
+    expect(caps).toHaveLength(1);
+    expect(caps[0].scope).toBe("all");
+    expect(caps[0].title).toBe("Cap slippage at 0.50%");
+    expect(caps[0].detail).toMatch(/Across 20 Jupiter fills/);
   });
 });

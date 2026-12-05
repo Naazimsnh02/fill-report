@@ -17,9 +17,10 @@ import type { SwapAnalysis } from "@/lib/core/types";
 async function main() {
   const args = process.argv.slice(2);
   const wallet = args[0];
-  if (!wallet) throw new Error("usage: run-report.ts <wallet> [days] [--out=file] [--max=N]");
+  if (!wallet) throw new Error("usage: run-report.ts <wallet> [days] [--out=file] [--max=N] [--snapshot]");
   const days = Number(args.find((a) => /^\d+$/.test(a) && a !== wallet) ?? 7);
-  const out = args.find((a) => a.startsWith("--out="))?.slice(6);
+  const snapshot = args.includes("--snapshot");
+  const out = args.find((a) => a.startsWith("--out="))?.slice(6) ?? (snapshot ? `public/snapshots/${wallet}-${days}.json` : undefined);
   const max = Number(args.find((a) => a.startsWith("--max="))?.slice(6) ?? Infinity);
 
   const t0 = Date.now();
@@ -69,7 +70,10 @@ async function main() {
 
   if (out) {
     mkdirSync(dirname(out), { recursive: true });
-    writeFileSync(out, JSON.stringify({ generatedAt: Math.floor(Date.now() / 1000), payload, rows }, null, 0));
+    const generatedAt = Math.floor(Date.now() / 1000);
+    // Snapshots drop payload.swaps: every row already carries its swap, and the client rebuilds the list.
+    const body = snapshot ? { version: 1, generatedAt, payload: { ...payload, swaps: [] }, rows } : { generatedAt, payload, rows };
+    writeFileSync(out, JSON.stringify(body));
     console.error(`wrote ${out}`);
   }
 }

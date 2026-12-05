@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Bot, Camera } from "lucide-react";
 import type { SwapsPayload } from "@/lib/server/report";
 import { duration, integer, shortAddress, utc } from "@/lib/ui/format";
@@ -24,7 +25,7 @@ export function ReportHeader({
   payload: SwapsPayload;
   analysing: boolean;
   progress: { done: number; total: number };
-  snapshot?: { generatedAt: number } | null;
+  snapshot?: { generatedAt: number; liveHref?: string } | null;
 }) {
   return (
     <header className="space-y-4">
@@ -33,14 +34,19 @@ export function ReportHeader({
         {snapshot ? (
           <Badge tone="accent" title={`Generated ${utc(snapshot.generatedAt)}`}>
             <Camera aria-hidden className="size-3" />
-            Snapshot · {utc(snapshot.generatedAt)}
+            Saved report · {utc(snapshot.generatedAt)}
           </Badge>
-        ) : (
+        ) : null}
+        {snapshot?.liveHref ? (
+          <Link href={snapshot.liveHref} className="text-xs text-accent underline-offset-2 hover:underline">
+            Run it live →
+          </Link>
+        ) : !snapshot ? (
           <Badge tone="live">
             <span aria-hidden className="size-1.5 rounded-full bg-emerald-400" />
             Live
           </Badge>
-        )}
+        ) : null}
       </div>
       <div className="flex min-w-0 items-center gap-1">
         <h1 className="num min-w-0 truncate text-lg font-semibold tracking-tight sm:text-2xl" title={payload.wallet}>

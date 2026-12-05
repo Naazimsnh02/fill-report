@@ -1,9 +1,9 @@
 import { ArrowRight } from "lucide-react";
 import { shortAddress } from "@/lib/ui/format";
-import { SAMPLE_WALLETS } from "./sample-wallets";
+import { SAMPLE_WALLETS, type SampleWallet } from "./sample-wallets";
 
 /** Grid of sample wallets; each one opens its report for the selected window. */
-export function SampleWallets({ onPick }: { onPick: (address: string) => void }) {
+export function SampleWallets({ onPick }: { onPick: (wallet: SampleWallet) => void }) {
   return (
     <div>
       <p className="text-xs font-medium text-faint">Or try a sample wallet</p>
@@ -12,7 +12,7 @@ export function SampleWallets({ onPick }: { onPick: (address: string) => void })
           <li key={w.address}>
             <button
               type="button"
-              onClick={() => onPick(w.address)}
+              onClick={() => onPick(w)}
               className="group flex w-full items-center justify-between gap-3 rounded-lg border border-line bg-panel px-3 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-raised"
             >
               <span className="min-w-0">

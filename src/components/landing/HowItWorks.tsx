@@ -5,7 +5,7 @@ const STEPS = [
   },
   {
     title: "Price them before they happened",
-    body: "For every hop we read other traders’ fills in the same pool in strictly earlier slots, then cross-check against an independent pool’s 15-second candle.",
+    body: "For every hop we read other traders’ fills in the same pool in strictly earlier slots, then sanity-check it against an independent pool’s 15-second candle.",
   },
   {
     title: "Account for every lamport",

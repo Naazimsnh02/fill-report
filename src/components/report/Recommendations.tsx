@@ -1,4 +1,4 @@
-import { Gauge, Sandwich, Zap, type LucideIcon } from "lucide-react";
+import { Gauge, Sandwich, TrendingDown, Zap, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Recommendation } from "@/lib/core/report";
 import { usd } from "@/lib/ui/format";
@@ -7,6 +7,7 @@ import { TxLink } from "./evidence/parts";
 
 const ICON: Record<Recommendation["id"], { icon: LucideIcon; tint: string }> = {
   "slippage-cap": { icon: Gauge, tint: "text-amber-300 bg-amber-400/10" },
+  impact: { icon: TrendingDown, tint: "text-sky-300 bg-sky-400/10" },
   sandwich: { icon: Sandwich, tint: "text-rose-300 bg-rose-400/10" },
   tips: { icon: Zap, tint: "text-violet-300 bg-violet-400/10" },
 };
@@ -47,7 +48,7 @@ export function Recommendations({ recs, fixItSlot }: { recs: Recommendation[]; f
           {recs.map((r) => {
             const { icon: Icon, tint } = ICON[r.id];
             return (
-              <li key={r.id} className="flex gap-3.5 px-5 py-4 sm:px-6">
+              <li key={`${r.id}:${r.scope ?? ""}`} className="flex gap-3.5 px-5 py-4 sm:px-6">
                 <span className={`grid size-8 shrink-0 place-items-center rounded-lg ${tint}`}>
                   <Icon aria-hidden className="size-4" />
                 </span>

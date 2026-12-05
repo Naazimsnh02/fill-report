@@ -155,7 +155,7 @@ export function HopEvidence({
         )}
       </Block>
 
-      <Block title="Independent cross-check">
+      <Block title="Sanity check: independent pool">
         {cc ? (
           <>
             <Facts>
@@ -168,7 +168,7 @@ export function HopEvidence({
               <Fact label="Candle close">{usd(cc.candleCloseUsd)}</Fact>
               <Fact label="Implied by our reference">{usd(cc.impliedUsd)}</Fact>
               <Fact label="Difference">{bps(cc.diffBps)}</Fact>
-              <Fact label="Agrees">
+              <Fact label="Within tolerance">
                 {cc.agrees ? (
                   <span className="inline-flex items-center gap-1 text-emerald-300">
                     <Check aria-hidden className="size-3.5" /> Yes
@@ -183,7 +183,7 @@ export function HopEvidence({
             {candleChart && <div className="mt-4">{candleChart}</div>}
           </>
         ) : (
-          <p className="text-xs text-muted">No independent pool with a candle at this time, so the reference could not be cross-checked.</p>
+          <p className="text-xs text-muted">No independent pool had a fresh 15 s candle at this time. The sanity check catches gross errors (wrong pool, bad prints); it is not a second benchmark.</p>
         )}
       </Block>
 

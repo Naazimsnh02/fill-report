@@ -24,7 +24,7 @@ async function Card({ params }: { params: Promise<{ token: string }> }) {
     );
   }
   const rows: [string, number][] = [
-    ["Price impact + LP fees", c.impactUsd],
+    ["Price impact & in-swap fees", c.impactUsd],
     ["Sandwich extraction (lower bound)", c.sandwichUsd],
     ["Priority + base fees", c.feesUsd],
     ["Tips", c.tipsUsd],

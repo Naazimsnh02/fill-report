@@ -15,7 +15,8 @@ async function Resolved({ params, searchParams }: PageProps<"/report/[wallet]">)
   const sp = await searchParams;
   if (!isSolanaAddress(wallet)) notFound();
   const days = sp.days === "30" ? 30 : 7;
-  return <ReportClient key={`${wallet}:${days}`} wallet={wallet} days={days} />;
+  const snapshot = sp.snapshot === "1";
+  return <ReportClient key={`${wallet}:${days}:${snapshot}`} wallet={wallet} days={days} snapshot={snapshot} />;
 }
 
 export default function ReportPage(props: PageProps<"/report/[wallet]">) {

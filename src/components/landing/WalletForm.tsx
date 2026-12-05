@@ -9,6 +9,7 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Spinner } from "@/components/ui/Spinner";
 import { cn } from "@/components/ui/cn";
 import { SampleWallets } from "./SampleWallets";
+import { sampleHref } from "./sample-wallets";
 
 export type WindowDays = "7" | "30";
 
@@ -92,7 +93,7 @@ export function WalletForm({ connectSlot, defaultDays = "7" }: { connectSlot?: R
           </p>
         )}
       </form>
-      <SampleWallets onPick={go} />
+      <SampleWallets onPick={(w) => startTransition(() => router.push(sampleHref(w, days)))} />
     </div>
   );
 }

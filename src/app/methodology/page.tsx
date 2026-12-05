@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { cacheLife } from "next/cache";
+import Link from "next/link";
 import { marked } from "marked";
 import { Logo } from "@/components/brand/Logo";
 import { CoinGeckoAttribution } from "@/components/brand/CoinGeckoAttribution";
@@ -26,7 +27,7 @@ export default async function MethodologyPage() {
     <div className="mx-auto w-full max-w-3xl flex-1 px-5 py-8">
       <header className="mb-10 flex items-center justify-between">
         <Logo />
-        <a href="/" className="text-[13px] text-muted hover:text-fg">Analyse a wallet</a>
+        <Link href="/" className="text-[13px] text-muted hover:text-fg">Analyse a wallet</Link>
       </header>
       <CalibrationPanel />
       <article className="prose-fr" dangerouslySetInnerHTML={{ __html: html }} />

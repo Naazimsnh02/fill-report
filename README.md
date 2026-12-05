@@ -1,36 +1,134 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Fill Report
 
-## Getting Started
+**What did your Solana swaps really cost?** Paste any wallet and Fill Report measures every fill against the pool's own pre-trade price. It then splits the hidden cost into price impact, sandwich extraction, priority fees, tips and terminal fees, with the evidence behind each number one click away.
 
-First, run the development server:
+Built for the CoinGecko × Solana "Long Tail" hackathon, Trading & Financial Markets track. **All code is new work from 1 Dec 2026.**
+
+- **Live app:** _added on deploy_
+- **Demo video (3 min):** _added on submission_
+- **Methodology:** [METHODOLOGY.md](METHODOLOGY.md), also rendered in the app at `/methodology`
+
+![Report overview](readme-assets/report.png)
+
+## Why it exists
+
+A trader sees the quoted price, not the fill. On Solana the gap is made of several things:
+- price impact in thin pools;
+- sandwich bots that trade around you;
+- priority fees and tips you were nudged to pay;
+- terminal fees charged on top of the swap.
+
+Each is invisible on its own. Fill Report adds them up per wallet and shows **how each figure was derived**. Every figure links to the trades or transaction behind it, and rows whose evidence is weak are labelled and **left out of totals rather than guessed**.
+
+## What you can do
+
+| | |
+|---|---|
+| **Paste any wallet** or pick a sample | No wallet or funds needed. Sample wallets open a saved report (with a "Run it live" link), so a demo never depends on live API quotas |
+| **Read the headline** | Total hidden cost with a ± band, the share of your volume it was measured on, and a breakdown bar |
+| **Open any fill** | Evidence drawer: the reference trades with Solscan links, the reference rate and age, cost in bps, USD and tokens, the independent pool's 15 s candles, fees, tips, lamport reconciliation and the Jupiter quote check |
+| **See a sandwich** | Front-run, your fill and back-run with their slots and positions in the block, the attacker's profit and your share |
+| **Fix it** | A real Jupiter swap with the recommended slippage cap, run through `simulateTransaction` against mainnet. **Labelled as a simulation; nothing is signed or sent** |
+| **Share** | Sign in with Solana (free message signing) to publish a signed share card with an OG image |
+
+![Sandwich evidence](readme-assets/sandwich.png)
+
+## Run it locally
+
+You need Node.js ≥ 20, pnpm, and three keys: CoinGecko Pro, Helius, and optionally Jupiter.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+git clone <this repo> && cd fill-report
+pnpm install
+cp .env.example .env        # then fill in the keys (see below)
+pnpm dev                    # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+| Variable | Needed for | Where to get it |
+|---|---|---|
+| `COINGECKO_PRO_API_KEY` | Everything: trades, pool trades, candles, pools, token metadata | CoinGecko API dashboard |
+| `COINGECKO_API_BASE_URL` | Defaults to `https://pro-api.coingecko.com/api/v3` | |
+| `HELIUS_API_KEY` | Fees, tips, block position, reconciliation, simulation | helius.dev |
+| `JUPITER_API_KEY` | The simulated "fix it" swap only | portal.jup.ag |
+| `SESSION_SECRET` | Signing SIWS sessions and share links (32+ random chars) | `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` |
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Other commands:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+pnpm test        # 180+ unit tests: pricing, slippage, sandwich, fees, SIWS
+pnpm lint
+pnpm build && pnpm start
+# Run a full report from the command line (prints a summary; --snapshot saves a sample-wallet report)
+node --conditions=react-server --env-file=.env --import tsx scripts/run-report.ts <wallet> 30
+```
 
-## Learn More
+**Keys never reach the browser.** Every CoinGecko, Helius and Jupiter call goes through server routes (`src/app/api/*`). The Helius key only works inside the RPC URL, so that URL is built and used only on the server (`src/lib/server/env.ts`). Errors report variable names, never values.
 
-To learn more about Next.js, take a look at the following resources:
+## How the CoinGecko API is used
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+CoinGecko onchain data is the backbone. The benchmark, the sandwich search and the USD conversion all come from it.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Endpoint | Used for |
+|---|---|
+| `GET /onchain/networks/solana/wallets/{wallet}/trades` (`include_anomalous=true`, cursor paging, ≤ 30-day windows) | The wallet's swaps. Multi-hop routes arrive as legs sharing a transaction hash and are regrouped by instruction index |
+| `GET /onchain/networks/solana/pools/{pool}/trades/range` (unix seconds, ≤ 300 per page) | **The reference price.** Other traders' fills in the same pool in slots strictly before yours. Also the sandwich search: front- and back-runs around your fill |
+| `GET /onchain/networks/solana/pools/{pool}/ohlcv/second?aggregate=15&token=…&currency=usd` | The 15-second candle from an independent pool: a sanity check on the reference, and the chart in the evidence drawer |
+| `GET /onchain/networks/solana/tokens/{token}/pools` | Choosing that independent pool, with spoofed-liquidity guards (reserve ≥ $50k, volume ÷ reserve ≥ 0.02) |
+| `GET /onchain/networks/solana/tokens/multi/{addresses}` | Token symbols, logos and decimals |
 
-## Deploy on Vercel
+- **Caching:** every response is cached in two tiers, an in-memory LRU plus Vercel Runtime Cache. Immutable history (closed trade ranges, closed candles) is cached for 7 days, pools for 1 hour and wallet trades for 10 minutes. Identical in-flight requests are de-duplicated and each upstream has its own rate limiter.
+- **Benchmark:** CoinGecko's per-trade USD prices are used **only to display** costs in dollars; the benchmark itself is pool-native. Anomalous trades are shown and labelled but never used as a reference.
+- **Attribution:** "Data by CoinGecko API" appears wherever data is shown.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## How Solana is used
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+| What | How |
+|---|---|
+| **Fees** | `getTransaction` (`jsonParsed`, `maxSupportedTransactionVersion: 1`, since live mainnet already carries transaction v1). Base fee = 5,000 × (signatures + precompile signatures); priority fee = `meta.fee` − base, cross-checked against compute-budget settings |
+| **Tips** | Transfers to a sourced registry of Jito, Helius Sender, Nozomi, bloXroute and Astralane tip accounts |
+| **Block position** | `transactionIndex` from `getTransaction` proves the order front-run < you < back-run. CoinGecko gives the slot but not the position within it |
+| **Lamport reconciliation** | The wallet's observed SOL change is explained line by line (swap, fee, tips, rent, transfers); unexplained residuals are flagged |
+| **Jupiter quote check** | The Jupiter v6 route instruction is decoded for the quoted output and slippage setting, accepted only if its input matches what the wallet actually spent |
+| **Fix it** | Jupiter quote + swap transaction for the wallet's typical pair and size, then `simulateTransaction` (`sigVerify: false`, `replaceRecentBlockhash: true`) with before/after balances. No funds needed |
+| **Wallets** | Phantom and any Wallet Standard wallet; Sign-In With Solana (`solana:signIn`, falling back to `signMessage`), verified server-side with ed25519 |
+
+## Methodology in one screen
+
+- **Reference:** the geometric mid of the median buy and sell rates from the last ≤ 3 trades per side in the same pool, in strictly earlier slots. Stray prints are dropped, and if no buy-and-sell pair is available we fall back to one side.
+- **Band (±):** spread and dispersion, widened for staleness by the pool's own volatility (`2σ√age`, in quadrature). Bands over ± 500 bps are excluded.
+- **Cost** = `1 − realised ÷ reference`. It includes price impact and fees taken inside the swap amounts. Fees charged on top appear under "Terminal & protocol fees", so the total is exact.
+- **Confidence:** high, medium or excluded, with the reason shown on every row. Excluded rows stay visible.
+- **Sandwiches:**
+  - the back-run must unwind 50–102% of the front-run and the attacker must profit;
+  - front and back must be linked by the same signer, or by the same bot program under strict conditions;
+  - order is proven by position in the block: *confirmed* (same slot, ≤ 5 positions apart) or *probable*;
+  - the loss is the attacker's profit × your share, a **lower bound**.
+- **Validation:** for small trades in deep pools the benchmark should recover the pool's fee. Orca SOL/USDC (fee 4 bps) measures 5.16 bps over 1,980 trades; Raydium v4 (25 bps) measures 25.27 bps over 788.
+
+**Limits:**
+- coverage is whatever CoinGecko indexed (the latest 150 swaps, ≤ 30 days);
+- trades in your own slot are never used as a reference, so their flow is inside your cost;
+- thin pools get wide bands or are excluded;
+- sandwich detection is a heuristic and shows its evidence.
+
+The full list is in [METHODOLOGY.md](METHODOLOGY.md#8-limits-read-these).
+
+![Methodology and calibration](readme-assets/methodology.png)
+
+## Architecture
+
+```
+src/lib/core/        pure, tested domain logic: swaps, reference, sandwich, otherFees, report (rollup, summary, recommendations)
+src/lib/coingecko/   typed CoinGecko client (zod-validated) with caching and rate limiting
+src/lib/solana/      RPC client, transaction cost parser, tip registry, simulation
+src/lib/server/      env, cache, rate limits, the analyse pipeline, share-card signing
+src/app/api/         report/swaps, report/analyze (batched; the server re-derives each swap), evidence/candles, fix, share, siws/*
+src/components/      report UI, evidence drawer, fix-it panel, wallet + SIWS
+```
+
+- **Pipeline:** the browser loads the wallet's swaps once, then asks the server to analyse them in small batches, so rows appear progressively and no serverless call runs long. The server re-derives every swap from CoinGecko itself, so a client can't submit doctored numbers. Failed batches retry with backoff and the report says what's missing.
+- **Stack:** Next.js 16 App Router, React 19, Tailwind v4, big.js for exact decimal maths, zod, Vitest.
+
+## What's new (hackathon scope)
+
+Everything in this repository was built from 1 Dec 2026 for this hackathon; there is no earlier project.

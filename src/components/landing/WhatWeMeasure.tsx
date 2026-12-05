@@ -1,7 +1,7 @@
 import { COST_CATEGORIES } from "@/components/report/palette";
 
 const DESCRIPTIONS: Record<(typeof COST_CATEGORIES)[number]["key"], string> = {
-  impact: "Realised rate vs the pool’s pre-trade price, LP fee included",
+  impact: "Realised rate vs the pool’s pre-trade price, including fees taken inside the swap",
   sandwich: "Evidenced extraction by a front-run and back-run around you",
   priority: "Compute-unit price you paid to be scheduled",
   tips: "Jito and other landing-service tips",

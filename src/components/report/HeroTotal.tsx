@@ -70,7 +70,7 @@ export function HeroTotal({
               {usd(Math.abs(net))}
             </span>
             {summary.bandUsd > 0 && (
-              <Tooltip content="Uncertainty of the reference prices, summed linearly across fills (conservative).">
+              <Tooltip content="Uncertainty of the reference prices (≈95%). Fills with a two-sided reference combine as independent errors; one-sided fills add up linearly because a fee bias would point the same way on each.">
                 <span className="num text-sm text-muted">± {usd(summary.bandUsd)}</span>
               </Tooltip>
             )}
@@ -87,6 +87,12 @@ export function HeroTotal({
             <span className="num text-fg">{integer(totalSwaps)}</span> swaps included ·{" "}
             <span className="num text-fg">{usd(summary.volumeUsd, { compact: true })}</span> volume
           </p>
+          {summary.volumeUsd + summary.excludedVolumeUsd > 0 && (
+            <p className="mt-1 text-faint">
+              Price cost measured on{" "}
+              <span className="num">{Math.round((100 * summary.volumeUsd) / (summary.volumeUsd + summary.excludedVolumeUsd))}%</span> of your volume
+            </p>
+          )}
           {summary.swapsExcluded > 0 && (
             <p className="mt-1">
               <span className="num">{integer(summary.swapsExcluded)}</span> excluded ·{" "}

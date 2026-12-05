@@ -80,6 +80,23 @@ describe("groupSwaps / buildSwap", () => {
     expect(left.outputToken).toBe(USDC);
   });
 
+  it("a small intermediate leak (≤ 1% of its gross flow) still reduces to one input and one output", () => {
+    // SOL: +0.5 in, −0.4985 out → leftover 0.0015 = 0.15% of gross ~0.9985 → multi PUMP → USDC
+    const leak = buildSwap("K", [
+      toLeg(raw({ tx: "K", ix: 0, from: PUMP, to: SOL, fromAmount: "1000000", toAmount: "0.5" })),
+      toLeg(raw({ tx: "K", ix: 1, from: SOL, to: USDC, fromAmount: "0.4985", toAmount: "74.7" })),
+    ]);
+    expect(leak.shape).toBe("multi");
+    expect(leak.inputToken).toBe(PUMP);
+    expect(leak.outputToken).toBe(USDC);
+    // a real round trip with a small profit stays cyclic (input token == output token)
+    const arb = buildSwap("A", [
+      toLeg(raw({ tx: "A", ix: 0, from: SOL, to: PUMP, fromAmount: "1", toAmount: "1000000" })),
+      toLeg(raw({ tx: "A", ix: 1, from: PUMP, to: SOL, fromAmount: "1000000", toAmount: "1.003" })),
+    ]);
+    expect(arb.shape).toBe("cyclic");
+  });
+
   it("split route: same pair and direction in two pools", () => {
     // 1 SOL → 100 USDC + 2 SOL → 199 USDC → input 3 SOL, output 299 USDC; notional 3 × $100 = $300
     const [s] = groupSwaps(

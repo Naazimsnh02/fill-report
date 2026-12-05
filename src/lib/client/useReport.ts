@@ -14,6 +14,15 @@ export interface ReportState {
   error: { message: string; retryable?: boolean } | null;
   batchErrors: number;
   failedTxs: string[];
+  /** Set when the report was loaded from a committed snapshot instead of computed live. */
+  snapshotAt: number | null;
+}
+
+interface SnapshotFile {
+  version: 1;
+  generatedAt: number;
+  payload: SwapsPayload;
+  rows: SwapAnalysis[];
 }
 
 /** Swaps per analyse call. Small batches keep each serverless call short and show progress early. */
@@ -57,7 +66,7 @@ const wait = (ms: number, signal: AbortSignal) =>
  * batches retry with backoff; if they still fail, the report shows partial
  * results and says so.
  */
-export function useReport(wallet: string, days: number): ReportState & { retry: () => void } {
+export function useReport(wallet: string, days: number, snapshot = false): ReportState & { retry: () => void } {
   const [state, setState] = useState<ReportState>({
     payload: null,
     rows: [],
@@ -66,6 +75,7 @@ export function useReport(wallet: string, days: number): ReportState & { retry: 
     error: null,
     batchErrors: 0,
     failedTxs: [],
+    snapshotAt: null,
   });
   const [attempt, setAttempt] = useState(0);
   const ctrlRef = useRef<AbortController | null>(null);
@@ -76,7 +86,24 @@ export function useReport(wallet: string, days: number): ReportState & { retry: 
     const { signal } = ctrl;
 
     (async () => {
-      setState({ payload: null, rows: [], status: "loading-swaps", progress: { done: 0, total: 0 }, error: null, batchErrors: 0, failedTxs: [] });
+      setState({ payload: null, rows: [], status: "loading-swaps", progress: { done: 0, total: 0 }, error: null, batchErrors: 0, failedTxs: [], snapshotAt: null });
+      if (snapshot) {
+        try {
+          const snap = await getJson<SnapshotFile>(`/snapshots/${wallet}-${days}.json`, {}, signal);
+          const payload = { ...snap.payload, swaps: snap.rows.map((r) => r.swap) };
+          const n = snap.rows.length;
+          setState((s) => ({ ...s, payload, rows: snap.rows, status: "done", progress: { done: n, total: n }, snapshotAt: snap.generatedAt }));
+        } catch (err) {
+          if (signal.aborted) return;
+          const e = err as HttpError;
+          setState((s) => ({
+            ...s,
+            status: "error",
+            error: { message: e.status === 404 ? "No saved snapshot for this wallet and window. Run it live instead." : e.message, retryable: false },
+          }));
+        }
+        return;
+      }
       let payload: SwapsPayload;
       try {
         payload = await getJson<SwapsPayload>(`/api/report/swaps?wallet=${encodeURIComponent(wallet)}&days=${days}`, {}, signal);
@@ -144,7 +171,7 @@ export function useReport(wallet: string, days: number): ReportState & { retry: 
     })();
 
     return () => ctrl.abort();
-  }, [wallet, days, attempt]);
+  }, [wallet, days, snapshot, attempt]);
 
   const retry = useCallback(() => setAttempt((a) => a + 1), []);
   return { ...state, retry };

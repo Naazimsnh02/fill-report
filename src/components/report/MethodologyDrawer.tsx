@@ -10,11 +10,11 @@ const ITEMS: { title: string; body: string }[] = [
   },
   {
     title: "Price cost",
-    body: "Cost = 1 − realised rate ÷ reference rate, per hop, converted to USD at CoinGecko’s trade price. It contains price impact, the LP fee and any sandwich loss. Negative values mean you filled better than the pre-trade price.",
+    body: "Cost = 1 − realised rate ÷ reference rate, per hop, converted to USD at CoinGecko’s trade price. It contains price impact, pool fees taken inside the swap amounts, any sandwich loss, and other traders’ flow in your slot ahead of you. Fees charged on top of the swap show under “Terminal & protocol fees”, so the total is exact even where the split varies by venue. Negative values mean you filled better than the pre-trade price.",
   },
   {
     title: "Confidence and exclusions",
-    body: "High: fresh two-sided reference that agrees with an independent pool’s 15-second candle. Medium: usable but one-sided, older or thinly traded. Low: no fair benchmark — the fill is shown and labelled, but its price cost is left out of every total, with the reason.",
+    body: "High: fresh two-sided reference from an active pool (and, where one exists, an independent pool’s 15-second candle within tolerance). Medium: usable but one-sided, older or thinly traded. Low: no fair benchmark — the fill is shown and labelled, but its price cost is left out of every total, with the reason.",
   },
   {
     title: "Sandwiches",

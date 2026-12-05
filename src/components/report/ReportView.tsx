@@ -33,7 +33,7 @@ export interface ReportViewProps {
   /** Analysis batches that failed; their swaps have no row. */
   batchErrors: number;
   onRetry: () => void;
-  snapshot?: { generatedAt: number } | null;
+  snapshot?: { generatedAt: number; liveHref?: string } | null;
   fixItSlot?: ReactNode;
   shareSlot?: ReactNode;
   /** Optional per-hop chart rendered in the evidence drawer's cross-check block. */

@@ -12,16 +12,23 @@ import type { Confidence, CrossCheck, Leg, LegAnalysis, LegReference, PoolTrade,
  * Rates are always expressed in the user's direction: toToken received per fromToken spent.
  */
 
+/**
+ * Mainnet slot length. Measured with getBlockTime over 1000-slot spans on 2026-12-06: 0.213 s
+ * (slots are no longer the classic 400 ms). Time windows are defined in seconds and converted.
+ */
+export const SLOT_SECONDS = 0.213;
+const slots = (seconds: number) => Math.round(seconds / SLOT_SECONDS);
+
 export const REF_PARAMS = {
-  /** Only trades within this many slots of the newest eligible trade are used. */
-  clusterSlots: 20,
+  /** Only trades within this many slots (~8 s) of the newest eligible trade are used. */
+  clusterSlots: slots(8),
   /** Up to this many most-recent trades per side feed the median. */
   perSide: 3,
   /** Older than this (seconds) → no usable reference (LOW, excluded). */
   maxAgeSeconds: 60,
-  /** HIGH needs the newest reference trade within this many slots. */
-  highMaxAgeSlotsMajor: 5,
-  highMaxAgeSlotsLongTail: 20,
+  /** HIGH needs the newest reference trade within ~2 s (majors) or ~8 s (long tail). */
+  highMaxAgeSlotsMajor: slots(2),
+  highMaxAgeSlotsLongTail: slots(8),
   /** HIGH needs at least this many trades in the minute before the fill. */
   highMinTradesPrior60s: 3,
   /** HIGH needs the reference's own uncertainty below this. */
@@ -35,7 +42,16 @@ export const REF_PARAMS = {
   /** Minimum consecutive same-side price changes needed to estimate σ. */
   volMinSamples: 3,
   /** References this fresh (≤ ~0.8 s) are treated as current: their noise is already in the dispersion term. */
-  volFreeSlots: 2,
+  volFreeSlots: slots(0.8),
+  /** σ (per √slot) to assume when the pool has too few prior trades to estimate it. Deliberately
+   *  conservative: ~1 bp/√s for majors, ~65 bp/√s for long-tail tokens. */
+  defaultSigmaPerSqrtSlotMajor: 0.0002,
+  defaultSigmaPerSqrtSlotLongTail: 0.003,
+  /** Prints further than max(this, outlierMadK × MAD) from their side's median are dropped. */
+  outlierMinBps: 100,
+  outlierMadK: 5,
+  /** One-sided references need at least this many trades in the prior minute to be usable at all. */
+  oneSidedMinTradesPrior60s: 3,
   /** References more uncertain than this are excluded: the number would be noise. */
   maxBandBps: 500,
   /** Cross-check disagreement tolerance: max(this, 2 × band). */
@@ -112,8 +128,19 @@ export function computeReference({ leg, poolTrades, cutoffSlot, excludeTx }: Ref
   eligible.sort((a, b) => b.t.slot - a.t.slot || b.t.timestamp - a.t.timestamp);
   const newestSlot = eligible[0].t.slot;
   const cluster = eligible.filter((e) => e.t.slot >= newestSlot - REF_PARAMS.clusterSlots);
-  const same = cluster.filter((e) => e.side === "same").slice(0, REF_PARAMS.perSide);
-  const opp = cluster.filter((e) => e.side === "opposite").slice(0, REF_PARAMS.perSide);
+  // Drop stray prints (bad fills, mispriced dust) per side before picking the newest few, so one
+  // outlier can neither move the median nor inflate the band.
+  const robust = (side: "same" | "opposite") => {
+    const xs = cluster.filter((e) => e.side === side);
+    if (xs.length < 3) return xs;
+    const m = median(xs.map((e) => e.rate));
+    const dev = xs.map((e) => Math.abs(bps(e.rate.div(m).minus(1))));
+    const mad = [...dev].sort((a, b) => a - b)[dev.length >> 1];
+    const limit = Math.max(REF_PARAMS.outlierMinBps, REF_PARAMS.outlierMadK * mad);
+    return xs.filter((_, k) => dev[k] <= limit);
+  };
+  const same = robust("same").slice(0, REF_PARAMS.perSide);
+  const opp = robust("opposite").slice(0, REF_PARAMS.perSide);
   const used = [...same, ...opp];
 
   const dispersionBps = (xs: Big[]) => {
@@ -166,7 +193,12 @@ export function computeReference({ leg, poolTrades, cutoffSlot, excludeTx }: Ref
   const ageSlots = leg.slot - newestUsed.t.slot;
   // Staleness: the price may have moved since the newest reference trade.
   const staleSlots = Math.max(0, ageSlots - REF_PARAMS.volFreeSlots);
-  const staleBps = sigmaPerSqrtSlot !== null ? REF_PARAMS.volZ * sigmaPerSqrtSlot * Math.sqrt(staleSlots) * 10_000 : 0;
+  // With too few prints to estimate σ, assume a conservative default rather than zero: a thin pool
+  // with a stale print is exactly where the price may have moved most.
+  const sigma =
+    sigmaPerSqrtSlot ??
+    (isMajorPair(leg.fromToken, leg.toToken) ? REF_PARAMS.defaultSigmaPerSqrtSlotMajor : REF_PARAMS.defaultSigmaPerSqrtSlotLongTail);
+  const staleBps = REF_PARAMS.volZ * sigma * Math.sqrt(staleSlots) * 10_000;
   // Independent error sources add in quadrature.
   band = Math.sqrt(band * band + staleBps * staleBps);
   const evidence: ReferenceEvidenceTrade[] = used.map((e) => ({
@@ -240,7 +272,15 @@ export function gradeLeg(leg: Leg, ref: LegReference, cross: CrossCheck | null, 
     return { confidence: "low", reasons: [`Newest reference trade is ${ref.ageSeconds}s old (limit ${REF_PARAMS.maxAgeSeconds}s)`] };
 
   if ((ref.bandBps ?? 0) > REF_PARAMS.maxBandBps)
-    return { confidence: "low", reasons: [`Reference is too uncertain (±${Math.round(ref.bandBps ?? 0)} bps, limit ±${REF_PARAMS.maxBandBps}): the pool moved too fast around the fill`] };
+    return {
+      confidence: "low",
+      reasons: [`Reference is too uncertain (±${Math.round(ref.bandBps ?? 0)} bps, limit ±${REF_PARAMS.maxBandBps}): prior prices were too dispersed or too stale`],
+    };
+  if (ref.method !== "two-sided-mid" && ref.tradesPrior60s < REF_PARAMS.oneSidedMinTradesPrior60s)
+    return {
+      confidence: "low",
+      reasons: [`One-sided reference from only ${ref.tradesPrior60s} trade(s) in the prior minute: too thin to price against`],
+    };
   const major = isMajorPair(leg.fromToken, leg.toToken);
   const maxSlots = major ? REF_PARAMS.highMaxAgeSlotsMajor : REF_PARAMS.highMaxAgeSlotsLongTail;
   let high = true;
@@ -262,10 +302,10 @@ export function gradeLeg(leg: Leg, ref: LegReference, cross: CrossCheck | null, 
   }
   if (cross && !cross.agrees) {
     high = false;
-    reasons.push(`Independent pool disagrees by ${Math.abs(cross.diffBps).toFixed(0)} bps`);
+    reasons.push(`Sanity check failed: an independent pool's candle differs by ${Math.abs(cross.diffBps).toFixed(0)} bps`);
   }
   if (high)
-    reasons.push(cross ? "Two-sided pre-trade mid, fresh, and an independent pool agrees" : "Two-sided pre-trade mid and fresh (no independent pool to cross-check)");
+    reasons.push(cross ? "Two-sided pre-trade mid, fresh, and an independent pool's candle is consistent" : "Two-sided pre-trade mid and fresh");
   return { confidence: high ? "high" : "medium", reasons };
 }
 

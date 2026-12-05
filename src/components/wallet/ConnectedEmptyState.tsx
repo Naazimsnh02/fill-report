@@ -1,6 +1,6 @@
 import { CalendarRange, Eye, Inbox, Sparkles } from "lucide-react";
 import Link from "next/link";
-import { SAMPLE_WALLETS } from "@/components/landing/sample-wallets";
+import { SAMPLE_WALLETS, sampleHref } from "@/components/landing/sample-wallets";
 import { buttonClasses } from "@/components/ui/Button";
 import { cn } from "@/components/ui/cn";
 
@@ -51,7 +51,7 @@ export function ConnectedEmptyState({
           </Link>
         )}
         {sample && (
-          <Link href={`/report/${sample.address}?days=7`} className={buttonClasses(days === 7 ? "secondary" : "primary", "md")}>
+          <Link href={sampleHref(sample, "7")} className={buttonClasses(days === 7 ? "secondary" : "primary", "md")}>
             <Sparkles aria-hidden className="size-4" />
             Try a sample wallet
           </Link>

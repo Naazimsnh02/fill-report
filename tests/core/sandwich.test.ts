@@ -1,6 +1,6 @@
 import Big from "big.js";
 import { describe, expect, it } from "vitest";
-import { buildSandwich, findSandwichCandidates, verifyOrdering } from "@/lib/core/sandwich";
+import { buildSandwich, consistentWithCost, countedTier, findSandwichCandidates, sameProgramPlausible, verifyOrdering, SANDWICH_PARAMS } from "@/lib/core/sandwich";
 import type { PoolTrade } from "@/lib/core/types";
 import { ATTACKER, OTHER, PUMP, SOL, WALLET, leg, pt } from "./fixtures";
 
@@ -42,10 +42,11 @@ describe("findSandwichCandidates", () => {
     expect(findSandwichCandidates(victim, [front(), back({ toAmount: "5" })], WALLET)).toHaveLength(0); // 0
   });
 
-  it("slot window: front in [S−4, S], back in [S, S+4]", () => {
-    expect(findSandwichCandidates(victim, [front({ slot: 996 }), back({ slot: 1004 })], WALLET)).toHaveLength(1);
-    expect(findSandwichCandidates(victim, [front({ slot: 995 }), back()], WALLET)).toHaveLength(0);
-    expect(findSandwichCandidates(victim, [front(), back({ slot: 1005 })], WALLET)).toHaveLength(0);
+  it("slot window: front in [S−W, S], back in [S, S+W]", () => {
+    const W = SANDWICH_PARAMS.windowSlots;
+    expect(findSandwichCandidates(victim, [front({ slot: 1000 - W }), back({ slot: 1000 + W })], WALLET)).toHaveLength(1);
+    expect(findSandwichCandidates(victim, [front({ slot: 999 - W }), back()], WALLET)).toHaveLength(0);
+    expect(findSandwichCandidates(victim, [front(), back({ slot: 1001 + W })], WALLET)).toHaveLength(0);
     expect(findSandwichCandidates(victim, [front({ slot: 1001 }), back({ slot: 1002 })], WALLET)).toHaveLength(0);
   });
 
@@ -161,5 +162,34 @@ describe("buildSandwich", () => {
     const c = findSandwichCandidates(victim, [front({ fromAmount: "3", toAmount: "7" }), back({ fromAmount: "7", toAmount: "3.0000000001" })], WALLET);
     expect(c).toHaveLength(1);
     expect(c[0].profitA.eq(new Big("1e-10"))).toBe(true);
+  });
+});
+
+describe("linkage and counting policy", () => {
+  const ok = { unwindRatio: 1, frontIn: "50", victimIn: "100", programInVictim: false };
+  it("same-program links need a near-exact unwind, a non-dust front, and a program the victim didn't call", () => {
+    expect(sameProgramPlausible(ok)).toBe(true);
+    expect(sameProgramPlausible({ ...ok, unwindRatio: 0.979 })).toBe(false);
+    expect(sameProgramPlausible({ ...ok, unwindRatio: 1.017 })).toBe(false); // the 41yXWy false positive
+    expect(sameProgramPlausible({ ...ok, unwindRatio: 1.005 })).toBe(true);
+    expect(sameProgramPlausible({ ...ok, frontIn: "24.9" })).toBe(false); // $4.93 front vs $167 victim is dust
+    expect(sameProgramPlausible({ ...ok, frontIn: "25" })).toBe(true);
+    expect(sameProgramPlausible({ ...ok, programInVictim: true })).toBe(false); // shared trading terminal
+  });
+
+  it("a same-program 'probable' is a lead only; same-signer probable and any confirmed count", () => {
+    expect(countedTier("probable", "same-program")).toBe("unverified");
+    expect(countedTier("probable", "same-signer")).toBe("probable");
+    expect(countedTier("confirmed", "same-program")).toBe("confirmed");
+    expect(countedTier("unverified", "same-signer")).toBe("unverified");
+  });
+
+  it("extraction can't exceed the fill's own cost plus its band", () => {
+    expect(consistentWithCost(1, 2, 0)).toBe(true);
+    expect(consistentWithCost(3, 2, 0.5)).toBe(false);
+    expect(consistentWithCost(2.4, 2, 0.5)).toBe(true);
+    expect(consistentWithCost(0.03, -1.5, 0.2)).toBe(false); // victim leg filled better than the reference
+    expect(consistentWithCost(null, 2, 0)).toBe(true);
+    expect(consistentWithCost(1, null, null)).toBe(true);
   });
 });

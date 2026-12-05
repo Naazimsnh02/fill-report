@@ -80,6 +80,12 @@ export function toPoolTrade(t: RawTrade): PoolTrade {
 
 /** Relative tolerance under which an intermediate token's net flow counts as zero (route dust). */
 const DUST_REL = new Big("0.000001");
+/**
+ * Second pass: routes often leave a small remainder of the intermediate token in the wallet
+ * (fees taken on top, rounding in split routes). Up to 1% of its gross flow still counts as
+ * intermediate, but only if that reduces the swap to exactly one input and one output.
+ */
+const LEAK_REL = new Big("0.01");
 
 /**
  * Group a wallet's trades into swaps (one per transaction) and work out what
@@ -126,13 +132,21 @@ export function buildSwap(txHash: string, legs: Leg[]): Swap {
     add(gross, l.toToken, new Big(l.toAmount));
   }
 
-  const inputs: [string, Big][] = [];
-  const outputs: [string, Big][] = [];
-  for (const [token, v] of net) {
-    const g = gross.get(token) ?? new Big(0);
-    if (g.eq(0) || v.abs().lte(g.times(DUST_REL))) continue; // intermediate token
-    if (v.lt(0)) inputs.push([token, v.neg()]);
-    else outputs.push([token, v]);
+  const split = (tol: Big) => {
+    const ins: [string, Big][] = [];
+    const outs: [string, Big][] = [];
+    for (const [token, v] of net) {
+      const g = gross.get(token) ?? new Big(0);
+      if (g.eq(0) || v.abs().lte(g.times(tol))) continue; // intermediate token
+      if (v.lt(0)) ins.push([token, v.neg()]);
+      else outs.push([token, v]);
+    }
+    return { ins, outs };
+  };
+  let { ins: inputs, outs: outputs } = split(DUST_REL);
+  if (!(inputs.length === 1 && outputs.length === 1) && legs.length > 1) {
+    const loose = split(LEAK_REL);
+    if (loose.ins.length === 1 && loose.outs.length === 1 && loose.ins[0][0] !== loose.outs[0][0]) ({ ins: inputs, outs: outputs } = loose);
   }
 
   const first = legs[0];

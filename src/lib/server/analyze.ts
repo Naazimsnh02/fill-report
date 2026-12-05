@@ -4,7 +4,7 @@ import { getCandles15s, getPoolTradesRange, getTokenPools, type Candle } from "@
 import type { CgPool } from "@/lib/coingecko/schemas";
 import { ANCHORS, buildCrossCheck, computeReference, costLeg, gradeLeg, STABLES } from "@/lib/core/reference";
 import { rollupSwap } from "@/lib/core/report";
-import { buildSandwich, findSandwichCandidates, verifyOrdering, type SandwichCandidate } from "@/lib/core/sandwich";
+import { buildSandwich, consistentWithCost, countedTier, findSandwichCandidates, sameProgramPlausible, verifyOrdering, type SandwichCandidate } from "@/lib/core/sandwich";
 import { toPoolTrade } from "@/lib/core/swaps";
 import type { CrossCheck, FeeAnalysis, Leg, LegAnalysis, PoolTrade, Sandwich, Swap, SwapAnalysis } from "@/lib/core/types";
 import { reconcileSol, type TxCosts } from "@/lib/solana/fees";
@@ -56,11 +56,11 @@ export function pickIndependentPool(pools: CgPool[], token: string, exclude: Set
   return ok[0] ?? null;
 }
 
-/** Last complete 15 s candle that ended at or before `ts`, if fresh and liquid enough. */
+/** Last complete 15 s candle that ended at most 30 s before `ts`, if the pool was liquid at the time. */
 export function candleBefore(candles: Candle[], ts: number): { start: number; close: number } | null {
   let best: Candle | null = null;
   for (const c of candles) if (c[0] + 15 <= ts && (!best || c[0] > best[0])) best = c;
-  if (!best || ts - (best[0] + 15) > 120) return null;
+  if (!best || ts - (best[0] + 15) > 30) return null;
   // Liquidity at the time: ≥ $5k volume or ≥ 3 active candles in the 5 minutes before the fill.
   const recent = candles.filter((c) => c[0] >= ts - 300 && c[0] + 15 <= ts);
   const vol = recent.reduce((s, c) => s + c[5], 0);
@@ -105,7 +105,13 @@ async function resolveSandwich(leg: Leg, cands: SandwichCandidate[], trades: Poo
     if (!linkedBy && f && b) {
       const botF = f.programs.find((p) => p.label === null)?.id;
       const botB = b.programs.find((p) => p.label === null)?.id;
-      if (botF && botF === botB) linkedBy = "same-program";
+      const inVictim = !!botF && !!victim?.programs.some((p) => p.id === botF);
+      if (
+        botF &&
+        botF === botB &&
+        sameProgramPlausible({ unwindRatio: cand.unwindRatio, frontIn: cand.front.fromAmount, victimIn: leg.fromAmount, programInVictim: inVictim })
+      )
+        linkedBy = "same-program";
     }
     if (!linkedBy) continue;
     const idx = { front: f?.transactionIndex ?? null, victim: victim?.transactionIndex ?? null, back: b?.transactionIndex ?? null };
@@ -115,8 +121,9 @@ async function resolveSandwich(leg: Leg, cands: SandwichCandidate[], trades: Poo
       { slot: cand.back.slot, idx: idx.back },
     );
     if (verdict === "rejected") continue;
-    const s = buildSandwich({ leg, candidate: cand, tier: verdict === "unverified" ? "unverified" : verdict, linkedBy, idx, poolTrades: trades });
-    if (verdict !== "unverified") return s;
+    const tier = countedTier(verdict, linkedBy);
+    const s = buildSandwich({ leg, candidate: cand, tier, linkedBy, idx, poolTrades: trades });
+    if (tier !== "unverified") return s;
     unverified ??= s;
   }
   void wallet;
@@ -247,14 +254,26 @@ export async function analyzeSwap(swap: Swap, wallet: string, solUsdFallback: nu
         const cands = findSandwichCandidates(leg, list, wallet);
         if (cands.length) sandwich = await resolveSandwich(leg, cands, list, victimCosts, wallet);
       }
-      const counted = sandwich && sandwich.tier !== "unverified" ? sandwich : null;
-      const exclude = new Set([swap.txHash]);
-      let cutoff = leg.slot;
+      const referenceFor = (s: Sandwich | null) => {
+        const exclude = new Set([swap.txHash]);
+        let cutoff = leg.slot;
+        if (s) {
+          exclude.add(s.front.txHash).add(s.back.txHash);
+          cutoff = Math.min(cutoff, s.front.slot);
+        }
+        return computeReference({ leg, poolTrades: list, cutoffSlot: cutoff, excludeTx: exclude });
+      };
+      let counted = sandwich && sandwich.tier !== "unverified" ? sandwich : null;
+      let reference = referenceFor(counted);
       if (counted) {
-        exclude.add(counted.front.txHash).add(counted.back.txHash);
-        cutoff = Math.min(cutoff, counted.front.slot);
+        const c = costLeg(leg, reference);
+        if (!consistentWithCost(counted.extractionUsd, c.costUsd, c.bandUsd)) {
+          // Claimed extraction exceeds what the fill actually lost: keep it as a lead only.
+          sandwich = { ...counted, tier: "unverified" };
+          counted = null;
+          reference = referenceFor(null);
+        }
       }
-      const reference = computeReference({ leg, poolTrades: list, cutoffSlot: cutoff, excludeTx: exclude });
       const cross = reference.rate ? await crossCheckLeg(leg, reference, tradedPools) : null;
       const { confidence, reasons } = gradeLeg(leg, reference, cross, poolOk);
       const cost = costLeg(leg, reference);

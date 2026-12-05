@@ -1,18 +1,29 @@
 /**
  * Public sample wallets shown on the landing page. Labels describe observed
- * behaviour only — never claim who owns an address.
+ * trading behaviour only and never claim who owns an address.
+ *
+ * Wallets with `snapshotDays` open a saved report (public/snapshots/<address>-<days>.json,
+ * generated with `scripts/run-report.ts <address> <days> --snapshot`), so the demo never depends
+ * on live API quotas. Every saved report has a "Run it live" link that recomputes it.
  */
 export interface SampleWallet {
   address: string;
   label: string;
   note?: string;
+  /** Window of the saved report; omit to always run live. */
+  snapshotDays?: 7 | 30;
 }
 
 export const SAMPLE_WALLETS: SampleWallet[] = [
-  { address: "4XBqViD1XYF1qHrErrsXBzDrCapvP9fEFX4LPjXZi9YU", label: "High-frequency", note: "Likely a bot" },
-  { address: "CQwT1byuHgjKnL6vzmuNaAywKfDBVxDmFVgsQDBWxcWt", label: "Active trader A" },
-  { address: "MriyaNN8TMp6qRWjfr723PK7xgQK7yCt7Kg2v2PQu7X", label: "Active trader B" },
-  { address: "AgmLJBMDCqWynYnQiPCuj9ewsNNsBJXyzoUhD9LJzN51", label: "Active trader C" },
-  { address: "9nXDunV8eNvYSVys7JSBkm2hz9Q79Q3EYeko19srVeMC", label: "Active trader D" },
-  { address: "HiMomvku1FajUW4mc33wudNg6vjaSVEwZhcv7DXGJmjH", label: "Active trader E" },
+  { address: "CH65bUWW1SjuYC1YEQUpC6kLtRMpTq4htxR2ggB2H5UL", label: "Sandwiched trader", note: "Confirmed sandwich", snapshotDays: 30 },
+  { address: "3orNiMsxa8xDMeVsnE3u5LJ9Pog2YKovdvKY9QJvueE2", label: "Memecoin trader", note: "Terminal fees", snapshotDays: 7 },
+  { address: "D963aGLt59Uj7VBMwz4EK67AHPr7JCmzTnoRcD8RRYHQ", label: "Mostly clean fills", snapshotDays: 30 },
+  { address: "EgPeHdpQW4wADnmaE34cUMJnPoo3qiziXeRXMypnhhYB", label: "Occasional trader", snapshotDays: 30 },
+  { address: "4XBqViD1XYF1qHrErrsXBzDrCapvP9fEFX4LPjXZi9YU", label: "High-frequency", note: "Likely a bot · live" },
+  { address: "6UUqXEpm42QJssxEDJy4DGsg973dcdYMmwG7LieyY9rT", label: "Active trader", note: "Live" },
 ];
+
+/** Where a sample wallet opens: its saved report when there is one, otherwise a live report. */
+export function sampleHref(w: SampleWallet, days: "7" | "30"): string {
+  return w.snapshotDays ? `/report/${w.address}?days=${w.snapshotDays}&snapshot=1` : `/report/${w.address}?days=${days}`;
+}

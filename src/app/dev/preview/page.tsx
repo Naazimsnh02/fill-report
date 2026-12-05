@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { buildMockReport, type MockReport } from "./mock";
 import { PreviewClient } from "./PreviewClient";
 
@@ -19,7 +20,9 @@ function loadReport(): { report: MockReport; source: "fixture" | "mock" } {
   return { report: buildMockReport(), source: "mock" };
 }
 
+/** UI development harness with mock data: never served in production builds. */
 export default function PreviewPage() {
+  if (process.env.NODE_ENV === "production") notFound();
   const { report, source } = loadReport();
   return <PreviewClient report={report} source={source} />;
 }

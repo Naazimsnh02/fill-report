@@ -83,32 +83,35 @@ describe("computeReference — two-sided mid", () => {
     expect(r.ageSeconds).toBe(3);
   });
 
-  it("only uses trades within 20 slots of the newest eligible trade", () => {
-    // newest = same 100 @990. Opp @969 is 21 slots older → out of cluster → one-sided.
+  it("only uses trades within clusterSlots of the newest eligible trade", () => {
+    const C = REF_PARAMS.clusterSlots;
+    // newest = same 100 @990. Opp one slot beyond the cluster → one-sided.
     const out = computeReference({
       leg: userLeg,
-      poolTrades: [sameAt("100", { slot: 990, timestamp: 9990 }), oppAt("101", { slot: 969, timestamp: 9969 })],
+      poolTrades: [sameAt("100", { slot: 990, timestamp: 9990 }), oppAt("101", { slot: 989 - C, timestamp: 9969 }), sameAt("100", { slot: 980, timestamp: 9980 })],
       cutoffSlot: 1000,
       excludeTx: new Set(),
     });
     expect(out.method).toBe("one-sided-same");
     expect(out.rate).toBe("100.000000000000");
-    expect(out.bandBps).toBe(REF_PARAMS.oneSidedMinBandBps); // 50
+    // ageSlots 10 → staleness √(10 − volFree) × 2σ_default(major) in quadrature with the 50 bps floor
+    const stale = 2 * REF_PARAMS.defaultSigmaPerSqrtSlotMajor * Math.sqrt(10 - REF_PARAMS.volFreeSlots) * 10_000;
+    expect(out.bandBps).toBeCloseTo(Math.sqrt(50 ** 2 + stale ** 2), 0);
     expect(out.ageSlots).toBe(10);
     expect(out.ageSeconds).toBe(10);
-    expect(out.tradesPrior60s).toBe(2); // still both within 60 s (9969 ≥ 9940)
+    expect(out.tradesPrior60s).toBe(3); // all within 60 s (9969 ≥ 9940)
 
-    // Opp @970 is exactly 20 slots older → in cluster → two-sided √(100 × 101) = 100.498756211…
-    // half-spread = 0.5 / 100.498756 = 49.75 bps
+    // Opp exactly clusterSlots older → in cluster → two-sided √(100 × 101) = 100.498756211…
+    // half-spread = 0.5 / 100.498756 = 49.75 bps; age 10 slots adds default-σ staleness in quadrature
     const inside = computeReference({
       leg: userLeg,
-      poolTrades: [sameAt("100", { slot: 990, timestamp: 9990 }), oppAt("101", { slot: 970, timestamp: 9970 })],
+      poolTrades: [sameAt("100", { slot: 990, timestamp: 9990 }), oppAt("101", { slot: 990 - C, timestamp: 9970 })],
       cutoffSlot: 1000,
       excludeTx: new Set(),
     });
     expect(inside.method).toBe("two-sided-mid");
     expect(Number(inside.rate)).toBeCloseTo(100.498756211209, 9);
-    expect(inside.bandBps).toBe(49.8);
+    expect(inside.bandBps).toBeCloseTo(Math.sqrt(49.75 ** 2 + stale ** 2), 0);
   });
 });
 
@@ -399,14 +402,16 @@ describe("gradeLeg", () => {
     expect(g.reasons[0]).toMatch(/one side/i);
   });
 
-  it("MEDIUM: stale in slots — 5 for majors, 20 for long-tail", () => {
-    expect(gradeLeg(major, ref({ ageSlots: 5 }), agree, true).confidence).toBe("high");
-    expect(gradeLeg(major, ref({ ageSlots: 6 }), agree, true).confidence).toBe("medium");
-    expect(gradeLeg(longTail, ref({ ageSlots: 6 }), agree, true).confidence).toBe("high");
-    expect(gradeLeg(longTail, ref({ ageSlots: 20 }), agree, true).confidence).toBe("high");
-    const g = gradeLeg(longTail, ref({ ageSlots: 21 }), agree, true);
+  it("MEDIUM: stale in slots — ~2 s for majors, ~8 s for long-tail", () => {
+    const M = REF_PARAMS.highMaxAgeSlotsMajor;
+    const L = REF_PARAMS.highMaxAgeSlotsLongTail;
+    expect(gradeLeg(major, ref({ ageSlots: M }), agree, true).confidence).toBe("high");
+    expect(gradeLeg(major, ref({ ageSlots: M + 1 }), agree, true).confidence).toBe("medium");
+    expect(gradeLeg(longTail, ref({ ageSlots: M + 1 }), agree, true).confidence).toBe("high");
+    expect(gradeLeg(longTail, ref({ ageSlots: L }), agree, true).confidence).toBe("high");
+    const g = gradeLeg(longTail, ref({ ageSlots: L + 1 }), agree, true);
     expect(g.confidence).toBe("medium");
-    expect(g.reasons[0]).toMatch(/21 slots old.*≤ 20/);
+    expect(g.reasons[0]).toMatch(new RegExp(`${L + 1} slots old.*≤ ${L}`));
   });
 
   it("MEDIUM: fewer than 3 trades in the prior minute", () => {
@@ -424,10 +429,12 @@ describe("gradeLeg", () => {
   it("MEDIUM: cross-check disagreement; multiple reasons accumulate", () => {
     const g = gradeLeg(major, ref(), disagree, true);
     expect(g.confidence).toBe("medium");
-    expect(g.reasons[0]).toMatch(/disagrees by 250 bps/);
-    const many = gradeLeg(major, ref({ method: "one-sided-opposite", ageSlots: 9, tradesPrior60s: 1, bandBps: 300 }), disagree, true);
+    expect(g.reasons[0]).toMatch(/differs by 250 bps/);
+    const many = gradeLeg(major, ref({ ageSlots: 99, tradesPrior60s: 1, bandBps: 300 }), disagree, true);
     expect(many.confidence).toBe("medium");
-    expect(many.reasons).toHaveLength(5);
+    expect(many.reasons).toHaveLength(4);
+    const one = gradeLeg(major, ref({ method: "one-sided-opposite", ageSlots: 99, tradesPrior60s: 3, bandBps: 300 }), disagree, true);
+    expect(one.reasons).toHaveLength(4);
   });
 
   it("end-to-end: base scenario grades HIGH for a major pair", () => {
@@ -435,7 +442,7 @@ describe("gradeLeg", () => {
   });
 
   it("USDT/USDC counts as a major pair", () => {
-    expect(gradeLeg(leg({ fromToken: USDT, toToken: USDC }), ref({ ageSlots: 6 }), null, true).confidence).toBe("medium");
+    expect(gradeLeg(leg({ fromToken: USDT, toToken: USDC }), ref({ ageSlots: REF_PARAMS.highMaxAgeSlotsMajor + 1 }), null, true).confidence).toBe("medium");
   });
 
   void OTHER;
@@ -453,18 +460,18 @@ describe("reference uncertainty — staleness, long-tail floor, max band", () =>
     expect(r.bandBps).toBe(REF_PARAMS.oneSidedMinBandBpsLongTail);
   });
 
-  it("a stale reference in a volatile pool widens the band by 2σ√(age − 2 slots), in quadrature", () => {
+  it("a stale reference in a volatile pool widens the band by 2σ√(age − free slots), in quadrature", () => {
     // Same-side prints alternate 100 / 101 one slot apart: |Δln| ≈ 99.5 bps per √slot → σ ≈ 1.4826 × 99.5 bps.
     const trades = [960, 961, 962, 963, 964].map((slot, k) =>
       sameAt(k % 2 ? "101" : "100", { slot, timestamp: 10_000 - (1000 - slot) * 0.4 }),
     );
     const fresh = computeReference({ leg: leg({ slot: 965 }), poolTrades: trades, cutoffSlot: 965, excludeTx: new Set(["userTx"]) });
     const stale = computeReference({ leg: leg({ slot: 975 }), poolTrades: trades, cutoffSlot: 975, excludeTx: new Set(["userTx"]) });
+    // σ ≈ 1.4826 × 99.5 bps ≈ 147.5 bps/√slot; √(11 − volFree) slots of drift at 2σ
     expect(fresh.ageSlots).toBe(1);
     expect(stale.ageSlots).toBe(11);
     expect(fresh.bandBps!).toBeLessThan(100);
-    // 2 × σ × √9 ≈ 2 × 147.5 × 3 ≈ 885 bps ≫ base band
-    expect(stale.bandBps!).toBeGreaterThan(800);
+    expect(stale.bandBps!).toBeGreaterThan(2 * 147 * Math.sqrt(11 - REF_PARAMS.volFreeSlots) - 1);
     expect(gradeLeg(leg({ slot: 975 }), stale, null, true).confidence).toBe("low");
   });
 
@@ -478,5 +485,45 @@ describe("reference uncertainty — staleness, long-tail floor, max band", () =>
     expect(g.confidence).toBe("low");
     expect(g.reasons[0]).toMatch(/too uncertain/);
     expect(gradeLeg(leg(), ref({ bandBps: REF_PARAMS.maxBandBps }), null, true).confidence).not.toBe("low");
+  });
+});
+
+describe("reference robustness", () => {
+  it("drops a stray print per side before picking the newest trades", () => {
+    // same side: 100, 100.1, 99.9 and a stray 84 (newest). Without the filter the stray would be used.
+    const trades = [
+      sameAt("84", { slot: 999, timestamp: 9999 }),
+      sameAt("100", { slot: 998, timestamp: 9998 }),
+      sameAt("100.1", { slot: 997, timestamp: 9997 }),
+      sameAt("99.9", { slot: 996, timestamp: 9996 }),
+      oppAt("100.2", { slot: 999, timestamp: 9999 }),
+      oppAt("100.3", { slot: 998, timestamp: 9998 }),
+      oppAt("100.1", { slot: 997, timestamp: 9997 }),
+    ];
+    const r = computeReference({ leg: userLeg, poolTrades: trades, cutoffSlot: 1000, excludeTx: new Set() });
+    expect(r.evidence.some((e) => e.rate.startsWith("84"))).toBe(false);
+    expect(r.bandBps!).toBeLessThan(30);
+    expect(gradeLeg(userLeg, r, null, true).confidence).toBe("high");
+  });
+
+  it("thin one-sided references (< 3 trades in the prior minute) are LOW", () => {
+    const g = gradeLeg(leg(), ref({ method: "one-sided-same", tradesPrior60s: 2, bandBps: 150 }), null, true);
+    expect(g.confidence).toBe("low");
+    expect(g.reasons[0]).toMatch(/too thin/);
+    expect(gradeLeg(leg(), ref({ method: "one-sided-same", tradesPrior60s: 3, bandBps: 150 }), null, true).confidence).toBe("medium");
+  });
+
+  it("with too few prints to estimate σ, a stale long-tail print gets the default σ, not zero", () => {
+    // one $0.11 print 165 slots before the fill (the 2SkqRH case)
+    const lt = leg({ fromToken: SOL, toToken: PUMP, fromAmount: "1", toAmount: "1000", slot: 1165 });
+    const r = computeReference({
+      leg: lt,
+      poolTrades: [pt({ fromToken: SOL, toToken: PUMP, fromAmount: "1", toAmount: "1000", slot: 1000, timestamp: 9_990 })],
+      cutoffSlot: 1165,
+      excludeTx: new Set(),
+    });
+    const expected = 2 * REF_PARAMS.defaultSigmaPerSqrtSlotLongTail * Math.sqrt(165 - REF_PARAMS.volFreeSlots) * 10_000;
+    expect(r.bandBps!).toBeGreaterThanOrEqual(Math.round(expected));
+    expect(gradeLeg(lt, r, null, true).confidence).toBe("low");
   });
 });

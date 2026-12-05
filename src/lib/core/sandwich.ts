@@ -1,12 +1,13 @@
 import Big from "./big";
+import { SLOT_SECONDS } from "./reference";
 import type { Leg, PoolTrade, Sandwich, SandwichTradeRef } from "./types";
 
 /**
  * Sandwich detection, evidence first.
  *
- * For a user hop A→B in pool P at slot S we look at P's trades within ±4 slots:
- *   front: someone else trades A→B in slots [S−4, S]           (pushes B's price up)
- *   back:  trades B→A in slots [S, S+4], unwinding 50–102% of the B the front bought
+ * For a user hop A→B in pool P at slot S we look at P's trades within ±W slots (W ≈ 1.6 s):
+ *   front: someone else trades A→B in slots [S−W, S]           (pushes B's price up)
+ *   back:  trades B→A in slots [S, S+W], unwinding 50–102% of the B the front bought
  *   attacker gross profit in A = back.out_A − front.in_A × (back.in_B / front.out_B) > 0
  * Front and back must be linked: same signer, or (checked by the caller with RPC)
  * the same non-router top-level program. Ordering must be proven with each
@@ -17,7 +18,7 @@ import type { Leg, PoolTrade, Sandwich, SandwichTradeRef } from "./types";
  */
 
 export const SANDWICH_PARAMS = {
-  windowSlots: 4,
+  windowSlots: Math.round(1.6 / SLOT_SECONDS),
   minUnwind: 0.5,
   fullUnwind: 0.98,
   maxUnwind: 1.02,
@@ -156,4 +157,41 @@ export function buildSandwich(args: {
     victimShare: Math.round(share * 10_000) / 10_000,
     extractionUsd: profitUsd !== null ? profitUsd * share : null,
   };
+}
+
+/**
+ * Linkage and counting policy, applied after ordering is known.
+ *
+ * Same-signer pairs are strong evidence on their own. A shared program is weaker: two unrelated
+ * users of the same trading terminal also share a program. So a same-program link must look like
+ * an atomic bot round trip (near-exact unwind, a front that is not dust next to the victim), the
+ * program must not appear in the victim's own transaction, and it only counts when ordering is
+ * tight (confirmed). A same-program "probable" is shown as a lead, never counted.
+ */
+export const LINK_PARAMS = {
+  programMinUnwind: 0.98,
+  programMaxUnwind: 1.005,
+  /** Front-run input must be at least this share of the victim's input (same token). */
+  programMinFrontShare: 0.25,
+} as const;
+
+export function sameProgramPlausible(args: { unwindRatio: number; frontIn: string; victimIn: string; programInVictim: boolean }): boolean {
+  if (args.programInVictim) return false;
+  if (args.unwindRatio < LINK_PARAMS.programMinUnwind || args.unwindRatio > LINK_PARAMS.programMaxUnwind) return false;
+  const v = Number(args.victimIn);
+  return v > 0 && Number(args.frontIn) >= LINK_PARAMS.programMinFrontShare * v;
+}
+
+export function countedTier(verdict: "confirmed" | "probable" | "unverified", linkedBy: "same-signer" | "same-program"): Sandwich["tier"] {
+  if (verdict === "probable" && linkedBy === "same-program") return "unverified";
+  return verdict;
+}
+
+/**
+ * A sandwich can't have taken more than the fill cost against the pre-trade price (plus that
+ * price's uncertainty). If it claims more, the detection is inconsistent and is not counted.
+ */
+export function consistentWithCost(extractionUsd: number | null, costUsd: number | null, bandUsd: number | null): boolean {
+  if (extractionUsd === null || costUsd === null) return true;
+  return extractionUsd <= costUsd + (bandUsd ?? 0) + 0.005;
 }
