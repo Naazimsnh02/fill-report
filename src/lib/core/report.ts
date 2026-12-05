@@ -25,6 +25,9 @@ export function rollupSwap(swap: Swap, legs: LegAnalysis[], sandwiches: Sandwich
     priceCostUsd = legs.reduce((s, l) => s + (l.costUsd as number), 0);
     priceBandUsd = legBandsUsd.reduce<number>((s, b) => s + (b ?? 0), 0);
   }
+  if (swap.shape === "cyclic") {
+    exclusionReasons.push("Arbitrage-like cyclic route: CoinGecko may report only part of it, so its cost is not counted");
+  }
   if (confidence === "low") {
     for (const l of legs) if (l.confidence === "low") exclusionReasons.push(...l.reasons);
   } else if (priceCostUsd === null) {
@@ -34,7 +37,7 @@ export function rollupSwap(swap: Swap, legs: LegAnalysis[], sandwiches: Sandwich
   }
   if (!legs.length) exclusionReasons.push("No analysable hops");
 
-  const included = confidence !== "low" && priceCostUsd !== null && Boolean(swap.notionalUsd);
+  const included = swap.shape !== "cyclic" && confidence !== "low" && priceCostUsd !== null && Boolean(swap.notionalUsd);
   const priceCostBps =
     priceCostUsd !== null && swap.notionalUsd ? Math.round((priceCostUsd / swap.notionalUsd) * 1_000_000) / 100 : null;
 
@@ -159,7 +162,7 @@ export function summarise(rows: SwapAnalysis[]): ReportSummary {
       }
       b.tipsUsd += f.tipUsd;
       b.terminalFeeUsd += f.terminalFeeUsd;
-      if (f.reconciliation.status === "reconciled") reconciled++;
+      if (f.reconciliation.status === "reconciled" || f.reconciliation.status === "attributed") reconciled++;
       if (f.reconciliation.status === "residual") withResidual++;
       if (f.tipLamports > 0 && r.sandwichUsd > 0) tippedAndSandwiched++;
     }
@@ -211,6 +214,8 @@ export interface Recommendation {
   detail: string;
   /** Slippage cap to use in the "fix it" swap, in bps. */
   slippageBps?: number;
+  /** What the cap was sized from: Jupiter shortfall vs quote (preferred) or cost vs pre-trade price. */
+  basis?: "quote-shortfall" | "pre-trade-cost";
   /** Fills that a cap at slippageBps would have reverted, and what that would have avoided (lower bound). */
   wouldHaveReverted?: { count: number; savedUsd: number; txs: string[] };
   evidenceTxs: string[];
@@ -230,10 +235,16 @@ export function recommend(rows: SwapAnalysis[]): Recommendation[] {
   const included = rows.filter((r) => r.included && r.priceCostBps !== null);
   const clean = included.filter((r) => r.sandwichUsd === 0);
   const longTail = clean.filter((r) => !isMajorPair(r.swap.inputToken, r.swap.outputToken));
-  const base = longTail.length >= 5 ? longTail : clean;
+  // Slippage is enforced against the quote, and the quote already prices in impact and LP fees. So when we
+  // decoded enough Jupiter quotes, size the cap from the shortfall vs quote; otherwise fall back to the
+  // cost vs the pre-trade price (an upper bound, since it also contains impact and fees).
+  const quoted = rows.filter((r) => r.sandwichUsd === 0 && typeof r.fees?.jupiter?.shortfallVsQuoteBps === "number");
+  const useQuote = quoted.length >= 5;
+  const base = useQuote ? quoted : longTail.length >= 5 ? longTail : clean;
+  const metric = (r: SwapAnalysis) => (useQuote ? (r.fees!.jupiter!.shortfallVsQuoteBps as number) : (r.priceCostBps as number));
 
   if (base.length >= 3) {
-    const sorted = base.map((r) => Math.max(0, r.priceCostBps as number)).sort((a, b) => a - b);
+    const sorted = base.map((r) => Math.max(0, metric(r))).sort((a, b) => a - b);
     const p90 = quantile(sorted, 0.9) ?? 0;
     const cap = Math.min(1000, Math.max(50, roundUpTo(p90 * 1.5, 25)));
     const settings = rows.map((r) => r.fees?.jupiter?.slippageBps).filter((x): x is number => typeof x === "number").sort((a, b) => a - b);
@@ -244,12 +255,15 @@ export function recommend(rows: SwapAnalysis[]): Recommendation[] {
     const sandwiched = rows.filter((r) => r.sandwichUsd > 0 && (vsQuote(r) ?? -Infinity) > cap);
     recs.push({
       id: "slippage-cap",
-      title: `Cap slippage at ${(cap / 100).toFixed(cap % 100 ? 2 : 1)}%${base === longTail ? " on long-tail tokens" : ""}`,
+      title: `Cap slippage at ${(cap / 100).toFixed(cap % 100 ? 2 : 1)}%${!useQuote && base === longTail ? " on long-tail tokens" : ""}`,
       detail:
-        `90% of your clean fills cost ≤ ${(p90 / 100).toFixed(2)}% against the pre-trade price, so a ${(cap / 100).toFixed(2)}% cap leaves room for normal execution` +
+        (useQuote
+          ? `Across ${base.length} Jupiter fills we decoded, 90% landed within ${(p90 / 100).toFixed(2)}% of the quoted output, so a ${(cap / 100).toFixed(2)}% cap leaves room for normal execution`
+          : `90% of your clean fills cost ≤ ${(p90 / 100).toFixed(2)}% against the pre-trade price, so a ${(cap / 100).toFixed(2)}% cap leaves room for normal execution`) +
         (medSetting !== null ? `. Your median Jupiter slippage setting was ${(medSetting / 100).toFixed(2)}%.` : ".") +
         (sandwiched.length ? ` At the observed fill sizes, ${sandwiched.length} sandwiched fill(s) would have reverted instead of filling.` : ""),
       slippageBps: cap,
+      basis: useQuote ? "quote-shortfall" : "pre-trade-cost",
       wouldHaveReverted: {
         count: sandwiched.length,
         savedUsd: sandwiched.reduce((s, r) => s + r.sandwichUsd, 0),

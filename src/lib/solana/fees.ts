@@ -142,6 +142,14 @@ export interface SolFlows {
   internalTransfersOut: number;
   /** System transfers from the wallet made inside a known swap program (swap legs, e.g. Pump.fun buys). Informational. */
   swapLegTransfersOut: number;
+  /**
+   * Gross SOL (native + wSOL) the wallet's accounts sent to / received from non-wallet accounts
+   * inside known swap programs, from observable transfers only. Lamports moved by direct account
+   * mutation (e.g. Pump.fun bonding-curve sells) are not visible here. Diagnostic: lets
+   * reconcileSol explain a residual caused by a missing swap leg.
+   */
+  swapSolOutObserved: number;
+  swapSolInObserved: number;
 }
 
 export interface JupiterDecode {
@@ -161,6 +169,8 @@ export interface JupiterDecode {
   outAmountRawObserved?: string;
   /** How the decode was checked against on-chain movements. */
   validatedBy: string;
+  /** Why an observed amount is missing (cyclic route, not observable, implausibly small). */
+  observedNote?: string;
 }
 
 export interface TxCosts {
@@ -513,12 +523,14 @@ function tokenAmountOf(info: Record<string, unknown>): bigint | null {
 
 const isTokenTransfer = (ix: NormIx) =>
   ix.parsed !== null && (ix.parsed.type === "transfer" || ix.parsed.type === "transferChecked") && ix.programId !== SYSTEM_PROGRAM;
+/** SPL Token unwrapLamports: moves lamports (wSOL amount) out of a native token account to a System account. */
+const isUnwrapLamports = (ix: NormIx) => ix.parsed !== null && ix.parsed.type === "unwrapLamports" && ix.programId !== SYSTEM_PROGRAM;
 
 function sumInnerTokenFlows(ixs: NormIx[], account: string, dir: "out" | "in"): bigint | null {
   let total = 0n;
   let seen = false;
   for (const ix of ixs) {
-    if (!isTokenTransfer(ix)) continue;
+    if (!isTokenTransfer(ix) && !(dir === "out" && isUnwrapLamports(ix))) continue;
     const side = dir === "out" ? str(ix.parsed!.info.source) : str(ix.parsed!.info.destination);
     if (side !== account) continue;
     const amt = tokenAmountOf(ix.parsed!.info);
@@ -600,20 +612,41 @@ export function decodeJupiterInstruction(
   // net figure, so only the inner transfer sums describe each side.
   const sameAccount = src === dst;
 
+  // A token-balance delta is a NET figure over the whole tx. It describes this route only if no other
+  // instruction moved tokens in or out of the account (e.g. a top-level transfer that pre-funds the
+  // route from the same account, as cyclic arbitrage bots do). The gross amount is the sum of token
+  // transfers inside this instruction, so that is preferred.
+  const touchedOutside = (acct: string) =>
+    ctx.all.some(
+      (n) =>
+        n.outerIndex !== ix.outerIndex &&
+        isTokenTransfer(n) &&
+        (str(n.parsed!.info.source) === acct || str(n.parsed!.info.destination) === acct),
+    );
   const observeOut = (): { amount: bigint | null; candidates: Array<[string, bigint]> } => {
     const c: Array<[string, bigint]> = [];
-    const bd = nativeSrc || sameAccount ? null : balanceDelta(ctx, src, "out");
-    if (bd !== null) c.push(["source token balance delta", bd]);
     const fl = nativeSrc ? sumInnerSystemFlows(scope, src, "out") : sumInnerTokenFlows(scope, src, "out");
     if (fl !== null) c.push(["inner transfers out of source account", fl]);
+    const bd = nativeSrc || sameAccount || touchedOutside(src) ? null : balanceDelta(ctx, src, "out");
+    if (bd !== null) c.push(["source token balance delta", bd]);
     return { amount: c[0]?.[1] ?? null, candidates: c };
   };
   const observeIn = (): { amount: bigint | null; candidates: Array<[string, bigint]> } => {
     const c: Array<[string, bigint]> = [];
-    const bd = nativeDst || sameAccount ? null : balanceDelta(ctx, dst, "in");
-    if (bd !== null) c.push(["destination token balance delta", bd]);
-    const fl = nativeDst ? sumInnerSystemFlows(scope, dst, "in") : sumInnerTokenFlows(scope, dst, "in");
+    let fl: bigint | null;
+    if (nativeDst) fl = sumInnerSystemFlows(scope, dst, "in");
+    else {
+      // What the destination account kept from this route: token transfers in, plus native SOL
+      // deposited into a wSOL destination (Jupiter re-wraps SOL paid out by e.g. Pump.fun),
+      // minus what left it inside the route (the platform fee is taken from the output).
+      const tokIn = sumInnerTokenFlows(scope, dst, "in");
+      const sysIn = sumInnerSystemFlows(scope, dst, "in");
+      const tokOut = sumInnerTokenFlows(scope, dst, "out");
+      fl = tokIn === null && sysIn === null ? null : (tokIn ?? 0n) + (sysIn ?? 0n) - (tokOut ?? 0n);
+    }
     if (fl !== null) c.push(["inner transfers into destination account", fl]);
+    const bd = nativeDst || sameAccount || touchedOutside(dst) ? null : balanceDelta(ctx, dst, "in");
+    if (bd !== null) c.push(["destination token balance delta", bd]);
     return { amount: c[0]?.[1] ?? null, candidates: c };
   };
 
@@ -646,12 +679,25 @@ export function decodeJupiterInstruction(
   const outMint = nativeDst ? WSOL_MINT : mintOf(dst, spec.dstMint);
   if (inMint) value.inputMint = inMint;
   if (outMint) value.outputMint = outMint;
+  // The non-exact side is reported only when it is unambiguous, so a net or partial figure is never
+  // shown as a shortfall against the quote.
+  const cyclic = inMint !== undefined && inMint === outMint;
+  let otherAmount: bigint | null = other.amount;
+  if (cyclic) {
+    otherAmount = null;
+    value.observedNote = "cyclic route (input and output mint are the same): the gross output cannot be separated from the input leg";
+  } else if (otherAmount === null) {
+    value.observedNote = `${spec.mode === "ExactIn" ? "output" : "input"} amount not observable from token transfers or balances`;
+  } else if (spec.mode === "ExactIn" && otherAmount * 2n < args.amountB) {
+    value.observedNote = `observed output ${otherAmount} is below 50% of quoted ${args.amountB}; treated as not determinable (likely a net or partial figure)`;
+    otherAmount = null;
+  }
   if (spec.mode === "ExactIn") {
     value.inAmountRawObserved = match[1].toString();
-    if (other.amount !== null) value.outAmountRawObserved = other.amount.toString();
+    if (otherAmount !== null) value.outAmountRawObserved = otherAmount.toString();
   } else {
     value.outAmountRawObserved = match[1].toString();
-    if (other.amount !== null) value.inAmountRawObserved = other.amount.toString();
+    if (otherAmount !== null) value.inAmountRawObserved = otherAmount.toString();
   }
   return { value, reason: null };
 }
@@ -790,6 +836,8 @@ export function parseTransactionCosts(tx: RawTransactionResult, wallet: string):
     otherTransfersOutLamports: 0,
     internalTransfersOut: 0,
     swapLegTransfersOut: 0,
+    swapSolOutObserved: 0,
+    swapSolInObserved: 0,
   };
 
   const wIdx = keys.indexOf(wallet);
@@ -864,6 +912,32 @@ export function parseTransactionCosts(tx: RawTransactionResult, wallet: string):
       if (tempAccounts.has(a)) continue; // created and closed in this tx: rent round-trips
       sol.rentDeposited += lamports;
       sol.rentDeposits.push({ account: a, lamports, via: t });
+    }
+  }
+  if (!failed) {
+    const mintOfAcct = (a: string | null) => (a ? (pre.get(a)?.mint ?? post.get(a)?.mint ?? null) : null);
+    const isWalletSide = (a: string | null) => a !== null && (a === wallet || walletOwned.has(a));
+    for (const ix of all) {
+      const inSwap = insideKnownSwapProgram(ix);
+      if (!inSwap) continue;
+      if (isTokenTransfer(ix)) {
+        const info = ix.parsed!.info;
+        const source = str(info.source);
+        const dest = str(info.destination);
+        const mint = str(info.mint) ?? mintOfAcct(source) ?? mintOfAcct(dest);
+        if (mint !== WSOL_MINT) continue;
+        const amt = tokenAmountOf(info);
+        if (amt === null) continue;
+        if (isWalletSide(source) && !isWalletSide(dest)) sol.swapSolOutObserved += toNum(amt);
+        else if (isWalletSide(dest) && !isWalletSide(source)) sol.swapSolInObserved += toNum(amt);
+      } else if (ix.programId === SYSTEM_PROGRAM && ix.parsed?.type === "transfer") {
+        const source = str(ix.parsed.info.source);
+        const dest = str(ix.parsed.info.destination);
+        const l = num(ix.parsed.info.lamports) ?? 0;
+        if (lookupTipAccount(dest ?? "")) continue;
+        if (isWalletSide(source) && !isWalletSide(dest)) sol.swapSolOutObserved += l;
+        else if (isWalletSide(dest) && !isWalletSide(source)) sol.swapSolInObserved += l;
+      }
     }
   }
   if (failed && revertedTipLamports > 0) {
@@ -984,6 +1058,8 @@ export interface SolReconciliation {
   observedDelta: bigint;
   residualLamports: bigint;
   status: "reconciled" | "residual";
+  /** Explanation for a residual when one can be matched to an observed swap leg; otherwise null. */
+  note: string | null;
 }
 
 /**
@@ -1003,6 +1079,10 @@ export interface SolReconciliation {
  * converted exactly by the caller from the upstream decimal amount. Wrapping/unwrapping
  * and temporary wSOL accounts cancel out inside native+wsol, so they are not terms.
  * |residual| <= 10,000 lamports counts as reconciled.
+ *
+ * swapSolNetLamports must be the net of ALL swap legs in the tx. A multi-hop or cyclic route
+ * produces one upstream trade row per pool, and passing a single row leaves the other leg as a
+ * residual. When the residual matches an observed SOL leg, `note` says so.
  */
 export function reconcileSol(costs: Pick<TxCosts, "sol">, swapSolNetLamports: bigint): SolReconciliation {
   const s = costs.sol;
@@ -1011,6 +1091,20 @@ export function reconcileSol(costs: Pick<TxCosts, "sol">, swapSolNetLamports: bi
     swapSolNetLamports - B(s.feePaid) - B(s.tipsPaid) - B(s.terminalFeesPaid) - B(s.otherTransfersOutLamports) - B(s.rentDeposited) + B(s.rentRefunded);
   const observedDelta = B(s.nativeDelta) + B(s.wsolDelta);
   const residualLamports = observedDelta - expectedDelta;
-  const abs = residualLamports < 0n ? -residualLamports : residualLamports;
-  return { expectedDelta, observedDelta, residualLamports, status: abs <= RECONCILE_TOLERANCE_LAMPORTS ? "reconciled" : "residual" };
+  const absOf = (v: bigint) => (v < 0n ? -v : v);
+  const status = absOf(residualLamports) <= RECONCILE_TOLERANCE_LAMPORTS ? "reconciled" : "residual";
+  let note: string | null = null;
+  if (status === "residual") {
+    const out = B(s.swapSolOutObserved ?? 0);
+    const inn = B(s.swapSolInObserved ?? 0);
+    const observedNet = inn - out;
+    if (out > 0n && absOf(residualLamports + out) <= RECONCILE_TOLERANCE_LAMPORTS) {
+      note = `residual equals the SOL input leg (${out} lamports sent into the route): the swap amount supplied covers only the output leg of a multi-leg or cyclic route; pass the net SOL of all legs (observed on-chain: ${observedNet})`;
+    } else if (inn > 0n && absOf(residualLamports - inn) <= RECONCILE_TOLERANCE_LAMPORTS) {
+      note = `residual equals the SOL output leg (${inn} lamports received from the route): the swap amount supplied covers only the input leg of a multi-leg or cyclic route; pass the net SOL of all legs (observed on-chain: ${observedNet})`;
+    } else if ((out > 0n || inn > 0n) && absOf(observedNet - swapSolNetLamports) > RECONCILE_TOLERANCE_LAMPORTS && absOf(residualLamports - (observedNet - swapSolNetLamports)) <= RECONCILE_TOLERANCE_LAMPORTS) {
+      note = `supplied swap SOL net ${swapSolNetLamports} differs from the observed route SOL net ${observedNet}; the residual is that difference`;
+    }
+  }
+  return { expectedDelta, observedDelta, residualLamports, status, note };
 }

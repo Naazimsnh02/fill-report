@@ -25,7 +25,8 @@ export interface RawTrade {
 const num = (s: string | null | undefined): number | null => {
   if (s === null || s === undefined || s === "") return null;
   const n = Number(s);
-  return Number.isFinite(n) ? n : null;
+  // CoinGecko reports 0 when it has no price; treat that as missing, never as free.
+  return Number.isFinite(n) && n > 0 ? n : null;
 };
 
 /**

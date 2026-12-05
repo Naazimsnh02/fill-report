@@ -101,3 +101,22 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Methodology article (rendered from METHODOLOGY.md) */
+.prose-fr { font-size: 15px; line-height: 1.7; color: var(--color-muted); }
+.prose-fr h1 { color: var(--color-fg); font-size: 1.9rem; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 1rem; }
+.prose-fr h2 { color: var(--color-fg); font-size: 1.25rem; font-weight: 600; margin: 2.5rem 0 0.75rem; padding-top: 1.25rem; border-top: 1px solid var(--color-line); }
+.prose-fr h3 { color: var(--color-fg); font-size: 1.05rem; font-weight: 600; margin: 1.75rem 0 0.5rem; }
+.prose-fr p, .prose-fr ul, .prose-fr ol { margin: 0.75rem 0; }
+.prose-fr ul { list-style: disc; padding-left: 1.25rem; }
+.prose-fr ol { list-style: decimal; padding-left: 1.25rem; }
+.prose-fr li { margin: 0.3rem 0; }
+.prose-fr strong { color: var(--color-fg); font-weight: 600; }
+.prose-fr a { color: var(--color-accent); text-underline-offset: 2px; }
+.prose-fr a:hover { text-decoration: underline; }
+.prose-fr code { font-family: var(--font-jetbrains), ui-monospace, monospace; font-size: 0.85em; color: var(--color-fg); background: rgb(255 255 255 / 0.05); padding: 0.1em 0.35em; border-radius: 4px; }
+.prose-fr pre { background: var(--color-panel); border: 1px solid var(--color-line); border-radius: 10px; padding: 1rem 1.1rem; overflow-x: auto; margin: 1rem 0; }
+.prose-fr pre code { background: none; padding: 0; font-size: 13px; line-height: 1.6; }
+.prose-fr table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: 13.5px; display: block; overflow-x: auto; }
+.prose-fr th { text-align: left; color: var(--color-fg); font-weight: 600; border-bottom: 1px solid var(--color-line-strong); padding: 0.5rem 0.75rem 0.5rem 0; }
+.prose-fr td { border-bottom: 1px solid var(--color-line); padding: 0.55rem 0.75rem 0.55rem 0; vertical-align: top; }

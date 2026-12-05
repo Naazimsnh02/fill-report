@@ -1,10 +1,11 @@
 import { cookies } from "next/headers";
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { errorResponse } from "@/lib/server/errors";
 import { readSessionCookie, SESSION_COOKIE } from "@/lib/siws/server";
 
 /** GET /api/siws/session → { address } for a valid session, else { address: null }. */
 export async function GET() {
+  await connection(); // per-request: reads the session cookie
   try {
     const store = await cookies();
     const session = readSessionCookie(store.get(SESSION_COOKIE)?.value);

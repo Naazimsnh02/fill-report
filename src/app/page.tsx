@@ -3,6 +3,7 @@ import { Logo } from "@/components/brand/Logo";
 import { Hero } from "@/components/landing/Hero";
 import { HowItWorks } from "@/components/landing/HowItWorks";
 import { WhatWeMeasure } from "@/components/landing/WhatWeMeasure";
+import { ConnectButton } from "@/components/wallet/ConnectButton";
 
 export default function Home() {
   return (
@@ -13,9 +14,15 @@ export default function Home() {
       />
       <header className="relative mx-auto flex w-full max-w-5xl items-center justify-between px-5 py-5">
         <Logo />
-        <a href="#how-it-works" className="rounded-md text-[13px] text-muted transition-colors hover:text-fg">
-          How it works
-        </a>
+        <nav className="flex items-center gap-4">
+          <a href="#how-it-works" className="hidden rounded-md text-[13px] text-muted transition-colors hover:text-fg sm:inline">
+            How it works
+          </a>
+          <a href="/methodology" className="rounded-md text-[13px] text-muted transition-colors hover:text-fg">
+            Methodology
+          </a>
+          <ConnectButton />
+        </nav>
       </header>
       <main className="relative flex-1">
         <Hero />

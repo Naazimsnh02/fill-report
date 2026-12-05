@@ -61,8 +61,14 @@ export function FeeEvidence({ fees, outputToken, tokens }: { fees: FeeAnalysis |
               />
             ))}
             {f.tips.length === 0 && <FeeLine label="Tips" color="var(--color-tips)" lamports={0} usdValue={0} muted />}
-            {f.terminalFeeLamports > 0 && !f.tips.some((t) => t.kind === "terminal-fee") && (
-              <FeeLine label="Terminal fee" color="var(--color-terminal)" lamports={f.terminalFeeLamports} usdValue={f.terminalFeeUsd} />
+            {rec.otherFeesLamports > 0 && (
+              <FeeLine
+                label="Terminal & protocol fees"
+                color="var(--color-terminal)"
+                lamports={rec.otherFeesLamports}
+                usdValue={f.solUsd !== null ? (rec.otherFeesLamports / 1e9) * f.solUsd : 0}
+                note="SOL that left the wallet in this transaction beyond the swap, network fees and tips"
+              />
             )}
           </tbody>
         </table>
@@ -101,8 +107,8 @@ export function FeeEvidence({ fees, outputToken, tokens }: { fees: FeeAnalysis |
       <div className="rounded-xl border border-line bg-panel p-4">
         <div className="mb-3 flex items-center justify-between gap-2">
           <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">Lamport reconciliation</p>
-          <Badge tone={rec.status === "reconciled" ? "high" : rec.status === "residual" ? "medium" : "excluded"}>
-            {rec.status === "reconciled" ? "Reconciled" : rec.status === "residual" ? "Residual" : "Unavailable"}
+          <Badge tone={rec.status === "reconciled" || rec.status === "attributed" ? "high" : rec.status === "residual" ? "medium" : "excluded"}>
+            {rec.status === "reconciled" ? "Reconciled" : rec.status === "attributed" ? "Accounted for" : rec.status === "residual" ? "Residual" : "Unavailable"}
           </Badge>
         </div>
         <Facts>
@@ -119,6 +125,20 @@ export function FeeEvidence({ fees, outputToken, tokens }: { fees: FeeAnalysis |
             <span className={cn(rec.residualLamports !== null && rec.residualLamports !== 0 && "text-amber-300")}>{signedLamports(rec.residualLamports)}</span>
           </Fact>
         </Facts>
+        {rec.otherTransfers.length > 0 && (
+          <ul className="mt-3 space-y-1 text-[11px] text-faint">
+            {rec.otherTransfers.map((t, i) => (
+              <li key={`${t.destination}-${i}`}>
+                {signedLamports(-t.lamports)} lamports to{" "}
+                <ExternalLink href={solscanAccount(t.destination)} className="num text-[11px]">
+                  {t.destination.slice(0, 6)}…{t.destination.slice(-4)}
+                </ExternalLink>{" "}
+                (not a registered tip account; likely a terminal or platform fee)
+              </li>
+            ))}
+          </ul>
+        )}
+        {rec.note && <p className="mt-3 text-[11px] leading-relaxed text-muted">{rec.note}.</p>}
         {rec.status === "residual" && (
           <p className="mt-3 text-[11px] leading-relaxed text-faint">
             A residual means some SOL movement isn’t explained by known fees, tips, rent or transfers. It is shown, not hidden.

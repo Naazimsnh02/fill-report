@@ -371,7 +371,7 @@ describe("buildCrossCheck", () => {
 describe("gradeLeg", () => {
   const major = leg({ fromToken: SOL, toToken: USDC });
   const longTail = leg({ fromToken: PUMP, toToken: SOL });
-  const agree: CrossCheck = { pool: "p", dex: null, candleStart: 0, candleCloseUsd: 1, impliedUsd: 1, diffBps: 10, agrees: true };
+  const agree: CrossCheck = { pool: "p", token: "t", realisedUsd: null, dex: null, candleStart: 0, candleCloseUsd: 1, impliedUsd: 1, diffBps: 10, agrees: true };
   const disagree: CrossCheck = { ...agree, diffBps: -250.4, agrees: false };
 
   it("HIGH happy path (with and without an independent pool)", () => {
@@ -439,4 +439,44 @@ describe("gradeLeg", () => {
   });
 
   void OTHER;
+});
+
+describe("reference uncertainty — staleness, long-tail floor, max band", () => {
+  it("long-tail one-sided references get a 150 bps floor (majors keep 50)", () => {
+    const lt = leg({ fromToken: SOL, toToken: PUMP, fromAmount: "1", toAmount: "1000" });
+    const trades = [
+      pt({ fromToken: SOL, toToken: PUMP, fromAmount: "1", toAmount: "1000", slot: 999, timestamp: 9999 }),
+      pt({ fromToken: SOL, toToken: PUMP, fromAmount: "1", toAmount: "1000", slot: 998, timestamp: 9998 }),
+    ];
+    const r = computeReference({ leg: lt, poolTrades: trades, cutoffSlot: 1000, excludeTx: new Set(["userTx"]) });
+    expect(r.method).toBe("one-sided-same");
+    expect(r.bandBps).toBe(REF_PARAMS.oneSidedMinBandBpsLongTail);
+  });
+
+  it("a stale reference in a volatile pool widens the band by 2σ√(age − 2 slots), in quadrature", () => {
+    // Same-side prints alternate 100 / 101 one slot apart: |Δln| ≈ 99.5 bps per √slot → σ ≈ 1.4826 × 99.5 bps.
+    const trades = [960, 961, 962, 963, 964].map((slot, k) =>
+      sameAt(k % 2 ? "101" : "100", { slot, timestamp: 10_000 - (1000 - slot) * 0.4 }),
+    );
+    const fresh = computeReference({ leg: leg({ slot: 965 }), poolTrades: trades, cutoffSlot: 965, excludeTx: new Set(["userTx"]) });
+    const stale = computeReference({ leg: leg({ slot: 975 }), poolTrades: trades, cutoffSlot: 975, excludeTx: new Set(["userTx"]) });
+    expect(fresh.ageSlots).toBe(1);
+    expect(stale.ageSlots).toBe(11);
+    expect(fresh.bandBps!).toBeLessThan(100);
+    // 2 × σ × √9 ≈ 2 × 147.5 × 3 ≈ 885 bps ≫ base band
+    expect(stale.bandBps!).toBeGreaterThan(800);
+    expect(gradeLeg(leg({ slot: 975 }), stale, null, true).confidence).toBe("low");
+  });
+
+  it("one outlier print does not inflate σ (robust estimate)", () => {
+    const r = baseRef(); // base scenario contains a 90 print 10% away from the rest
+    expect(r.bandBps).toBe(20);
+  });
+
+  it("LOW when the band exceeds the max, even with a two-sided reference", () => {
+    const g = gradeLeg(leg(), ref({ bandBps: REF_PARAMS.maxBandBps + 1 }), null, true);
+    expect(g.confidence).toBe("low");
+    expect(g.reasons[0]).toMatch(/too uncertain/);
+    expect(gradeLeg(leg(), ref({ bandBps: REF_PARAMS.maxBandBps }), null, true).confidence).not.toBe("low");
+  });
 });

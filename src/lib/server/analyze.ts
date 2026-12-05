@@ -8,6 +8,7 @@ import { buildSandwich, findSandwichCandidates, verifyOrdering, type SandwichCan
 import { toPoolTrade } from "@/lib/core/swaps";
 import type { CrossCheck, FeeAnalysis, Leg, LegAnalysis, PoolTrade, Sandwich, Swap, SwapAnalysis } from "@/lib/core/types";
 import { reconcileSol, type TxCosts } from "@/lib/solana/fees";
+import { attributeOtherFees } from "@/lib/core/otherFees";
 import { getTransactionCosts } from "@/lib/solana/transactions";
 
 const WSOL = "So11111111111111111111111111111111111111112";
@@ -161,23 +162,33 @@ export function buildFees(swap: Swap, c: TxCosts | null, solUsd: number | null):
       priorityFeeUsd: 0,
       tipUsd: 0,
       terminalFeeUsd: 0,
-      reconciliation: { status: "unavailable", residualLamports: null, observedDeltaLamports: null, expectedDeltaLamports: null, rentDepositedLamports: 0, rentRefundedLamports: 0, otherTransfersOutLamports: 0 },
+      reconciliation: { status: "unavailable", residualLamports: null, observedDeltaLamports: null, expectedDeltaLamports: null, rentDepositedLamports: 0, rentRefundedLamports: 0, otherTransfersOutLamports: 0, otherFeesLamports: 0, otherTransfers: [], note: null },
       jupiter: null,
       warnings: [],
     };
   }
   const usd = (l: number) => (solUsd ? (l / LAMPORTS) * solUsd : 0);
-  let rec: FeeAnalysis["reconciliation"] = { status: "unavailable", residualLamports: null, observedDeltaLamports: null, expectedDeltaLamports: null, rentDepositedLamports: 0, rentRefundedLamports: 0, otherTransfersOutLamports: 0 };
+  const transfersOut = c.sol.otherTransfersOut.reduce((s, t) => s + Number(t.lamports), 0);
+  let rec: FeeAnalysis["reconciliation"] = { status: "unavailable", residualLamports: null, observedDeltaLamports: null, expectedDeltaLamports: null, rentDepositedLamports: 0, rentRefundedLamports: 0, otherTransfersOutLamports: transfersOut, otherFeesLamports: 0, otherTransfers: [], note: null };
+  // Cyclic routes and CoinGecko-flagged trades are often only partly or wrongly indexed, so the
+  // swap side of the equation would be unreliable. Reconcile only routes we know in full.
+  const fullyKnown = swap.shape !== "cyclic" && !swap.legs.some((l) => l.anomalous);
   try {
+    if (!fullyKnown) throw new Error("skip");
     const r = reconcileSol(c, swapSolNetLamports(swap));
+    const notionalLamports = swap.notionalUsd && solUsd ? (swap.notionalUsd / solUsd) * LAMPORTS : null;
+    const other = attributeOtherFees({ residualLamports: Number(r.residualLamports), transfersOutLamports: transfersOut, notionalLamports, swapFullyKnown: true });
     rec = {
-      status: r.status,
+      status: other.status,
+      otherFeesLamports: other.countedLamports,
+      otherTransfers: c.sol.otherTransfersOut.map((t) => ({ destination: t.destination, lamports: Number(t.lamports) })),
+      note: other.note ?? r.note ?? null,
       residualLamports: Number(r.residualLamports),
       observedDeltaLamports: Number(r.observedDelta),
       expectedDeltaLamports: Number(r.expectedDelta),
       rentDepositedLamports: Number(c.sol.rentDeposited),
       rentRefundedLamports: Number(c.sol.rentRefunded),
-      otherTransfersOutLamports: Number(c.sol.otherTransfersOut.reduce((s, t) => s + BigInt(t.lamports), 0n)),
+      otherTransfersOutLamports: transfersOut,
     };
   } catch {
     /* leave unavailable */
@@ -203,7 +214,7 @@ export function buildFees(swap: Swap, c: TxCosts | null, solUsd: number | null):
     baseFeeLamports: c.baseFeeLamports,
     priorityFeeLamports: c.priorityFeeLamports,
     tipLamports: c.tipLamports,
-    terminalFeeLamports: c.terminalFeeLamports,
+    terminalFeeLamports: c.terminalFeeLamports + rec.otherFeesLamports,
     tips: c.tips,
     computeUnitsConsumed: c.computeUnitsConsumed,
     router: c.router,
@@ -211,7 +222,8 @@ export function buildFees(swap: Swap, c: TxCosts | null, solUsd: number | null):
     baseFeeUsd: payer ? usd(c.baseFeeLamports) : 0,
     priorityFeeUsd: payer ? usd(c.priorityFeeLamports) : 0,
     tipUsd: usd(c.tipLamports),
-    terminalFeeUsd: usd(c.terminalFeeLamports),
+    // Registered terminal fees plus fee-sized SOL that left the wallet outside the swap (see core/otherFees.ts).
+    terminalFeeUsd: usd(c.terminalFeeLamports + rec.otherFeesLamports),
     reconciliation: rec,
     jupiter,
     warnings: c.warnings,

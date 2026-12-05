@@ -265,3 +265,28 @@ describe("recommend", () => {
     expect(nonPayer.find((r) => r.id === "tips")).toBeUndefined();
   });
 });
+
+describe("recommend — quote-shortfall basis", () => {
+  const jup = (shortfall: number, costBps: number): SwapAnalysis =>
+    row({
+      swap: swap({ inputToken: PUMP, outputToken: SOL }),
+      priceCostBps: costBps,
+      sandwichUsd: 0,
+      fees: fees({ jupiter: { slippageBps: 100, platformFeeBps: 0, quotedOutRaw: "1000", receivedOutRaw: "999", shortfallVsQuoteBps: shortfall } }),
+    });
+
+  it("sizes the cap from Jupiter shortfall vs quote when ≥5 quotes were decoded, ignoring impact in price cost", () => {
+    // shortfalls [0,1,2,3,40] → p90 = 3 + 37 × 0.6 = 25.2 → 37.8 → ↑25 = 50; price costs (600 bps) are not used
+    const cap = recommend([0, 1, 2, 3, 40].map((s) => jup(s, 600))).find((r) => r.id === "slippage-cap")!;
+    expect(cap.basis).toBe("quote-shortfall");
+    expect(cap.slippageBps).toBe(50);
+    expect(cap.title).toBe("Cap slippage at 0.50%");
+    expect(cap.detail).toMatch(/quoted output/);
+  });
+
+  it("falls back to pre-trade cost with fewer than 5 decoded quotes", () => {
+    const cap = recommend([0, 1, 2].map((s) => jup(s, 100))).find((r) => r.id === "slippage-cap")!;
+    expect(cap.basis).toBe("pre-trade-cost");
+    expect(cap.slippageBps).toBe(150);
+  });
+});

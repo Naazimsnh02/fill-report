@@ -16,7 +16,7 @@ export const COST_CATEGORIES: readonly CostCategory[] = [
   { key: "priority", label: "Priority fees", color: "var(--color-priority)", breakdownKey: "priorityUsd" },
   { key: "tips", label: "Tips", color: "var(--color-tips)", breakdownKey: "tipsUsd" },
   { key: "base", label: "Base fees", color: "var(--color-basefee)", breakdownKey: "baseFeeUsd" },
-  { key: "terminal", label: "Terminal fees", color: "var(--color-terminal)", breakdownKey: "terminalFeeUsd" },
+  { key: "terminal", label: "Terminal & protocol fees", color: "var(--color-terminal)", breakdownKey: "terminalFeeUsd" },
 ];
 
 export const IMPROVEMENT_COLOR = "var(--color-improve)";

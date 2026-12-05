@@ -26,8 +26,18 @@ export const REF_PARAMS = {
   highMinTradesPrior60s: 3,
   /** HIGH needs the reference's own uncertainty below this. */
   highMaxBandBps: 150,
-  /** Default band when only one side traded recently (pool fee unknown). */
+  /** Minimum band when only one side traded recently: the pool fee may or may not be inside it.
+   *  Long-tail AMMs charge 0.25–1.25%, majors ~0.01–0.3%. */
   oneSidedMinBandBps: 50,
+  oneSidedMinBandBpsLongTail: 150,
+  /** Volatility term: band += volZ × σ_slot × √ageSlots (σ estimated from the pool's own prior trades). */
+  volZ: 2,
+  /** Minimum consecutive same-side price changes needed to estimate σ. */
+  volMinSamples: 3,
+  /** References this fresh (≤ ~0.8 s) are treated as current: their noise is already in the dispersion term. */
+  volFreeSlots: 2,
+  /** References more uncertain than this are excluded: the number would be noise. */
+  maxBandBps: 500,
   /** Cross-check disagreement tolerance: max(this, 2 × band). */
   crossCheckMinToleranceBps: 100,
 } as const;
@@ -113,6 +123,26 @@ export function computeReference({ leg, poolTrades, cutoffSlot, excludeTx }: Ref
     return bps(s[s.length - 1].minus(s[0]).div(2).div(m));
   };
 
+  // Realised volatility per √slot from consecutive same-side trades (each side separately, so the
+  // fee bounce between buys and sells doesn't count as volatility). Used to widen the band for staleness.
+  const sigmaPerSqrtSlot = (() => {
+    const zs: number[] = [];
+    for (const side of ["same", "opposite"] as const) {
+      const series = eligible.filter((e) => e.side === side && e.t.timestamp >= leg.timestamp - 60).sort((a, b) => a.t.slot - b.t.slot);
+      for (let k = 1; k < series.length; k++) {
+        const dSlots = Math.max(1, series[k].t.slot - series[k - 1].t.slot);
+        const r = Math.log(Number(series[k].rate.div(series[k - 1].rate)));
+        if (Number.isFinite(r)) zs.push(r / Math.sqrt(dSlots));
+      }
+    }
+    if (zs.length < REF_PARAMS.volMinSamples) return null;
+    // Robust σ (1.4826 × median |z|) so one outlier print doesn't blow the band up.
+    const abs = zs.map(Math.abs).sort((a, b) => a - b);
+    const mid = abs.length >> 1;
+    const med = abs.length % 2 ? abs[mid] : (abs[mid - 1] + abs[mid]) / 2;
+    return 1.4826 * med;
+  })();
+
   let method: LegReference["method"];
   let rate: Big;
   let band: number;
@@ -127,11 +157,18 @@ export function computeReference({ leg, poolTrades, cutoffSlot, excludeTx }: Ref
   } else {
     const side = same.length ? same : opp;
     rate = median(side.map((e) => e.rate));
-    band = Math.max(REF_PARAMS.oneSidedMinBandBps, dispersionBps(side.map((e) => e.rate)));
+    const floor = isMajorPair(leg.fromToken, leg.toToken) ? REF_PARAMS.oneSidedMinBandBps : REF_PARAMS.oneSidedMinBandBpsLongTail;
+    band = Math.max(floor, dispersionBps(side.map((e) => e.rate)));
     method = same.length ? "one-sided-same" : "one-sided-opposite";
   }
 
   const newestUsed = used.reduce((a, b) => (b.t.slot > a.t.slot ? b : a));
+  const ageSlots = leg.slot - newestUsed.t.slot;
+  // Staleness: the price may have moved since the newest reference trade.
+  const staleSlots = Math.max(0, ageSlots - REF_PARAMS.volFreeSlots);
+  const staleBps = sigmaPerSqrtSlot !== null ? REF_PARAMS.volZ * sigmaPerSqrtSlot * Math.sqrt(staleSlots) * 10_000 : 0;
+  // Independent error sources add in quadrature.
+  band = Math.sqrt(band * band + staleBps * staleBps);
   const evidence: ReferenceEvidenceTrade[] = used.map((e) => ({
     txHash: e.t.txHash,
     slot: e.t.slot,
@@ -143,7 +180,7 @@ export function computeReference({ leg, poolTrades, cutoffSlot, excludeTx }: Ref
   return {
     method,
     rate: rate.toPrecision(15),
-    ageSlots: leg.slot - newestUsed.t.slot,
+    ageSlots,
     ageSeconds: Math.max(0, leg.timestamp - newestUsed.t.timestamp),
     tradesPrior60s,
     bandBps: Math.round(band * 10) / 10,
@@ -171,9 +208,18 @@ export function buildCrossCheck(args: {
   else if (checkToken === leg.fromToken && leg.toUsd) implied = ref * leg.toUsd;
   if (implied === null || !Number.isFinite(implied) || implied <= 0) return null;
   const diffBps = (implied / candle.closeUsd - 1) * 10_000;
+  // The user's own execution price for the same token, for the chart marker.
+  const realised = Number(leg.toAmount) / Number(leg.fromAmount);
+  let realisedUsd: number | null = null;
+  if (realised > 0) {
+    if (checkToken === leg.toToken && leg.fromUsd) realisedUsd = leg.fromUsd / realised;
+    else if (checkToken === leg.fromToken && leg.toUsd) realisedUsd = realised * leg.toUsd;
+  }
   const tolerance = Math.max(REF_PARAMS.crossCheckMinToleranceBps, 2 * (reference.bandBps ?? 0));
   return {
     pool: candle.pool,
+    token: checkToken,
+    realisedUsd,
     dex: candle.dex,
     candleStart: candle.start,
     candleCloseUsd: candle.closeUsd,
@@ -193,6 +239,8 @@ export function gradeLeg(leg: Leg, ref: LegReference, cross: CrossCheck | null, 
   if (ref.ageSeconds > REF_PARAMS.maxAgeSeconds)
     return { confidence: "low", reasons: [`Newest reference trade is ${ref.ageSeconds}s old (limit ${REF_PARAMS.maxAgeSeconds}s)`] };
 
+  if ((ref.bandBps ?? 0) > REF_PARAMS.maxBandBps)
+    return { confidence: "low", reasons: [`Reference is too uncertain (±${Math.round(ref.bandBps ?? 0)} bps, limit ±${REF_PARAMS.maxBandBps}): the pool moved too fast around the fill`] };
   const major = isMajorPair(leg.fromToken, leg.toToken);
   const maxSlots = major ? REF_PARAMS.highMaxAgeSlotsMajor : REF_PARAMS.highMaxAgeSlotsLongTail;
   let high = true;

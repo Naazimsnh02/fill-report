@@ -301,7 +301,7 @@ describe("fees: Jupiter v6 decode (self-validating)", () => {
     });
   });
 
-  it("decodes `route_v2` (fields at the front, u16 platform fee, positive slippage)", () => {
+  it("decodes `route_v2` (fields at the front, u16 platform fee, positive slippage); cyclic, so no observed output", () => {
     const c = parseTransactionCosts(load("v1-jupiter-route-v2"), ARB_WALLET);
     expect(c.jupiter).toMatchObject({
       instruction: "route_v2",
@@ -312,8 +312,10 @@ describe("fees: Jupiter v6 decode (self-validating)", () => {
       platformFeeBps: 0,
       positiveSlippageBps: 0,
       inAmountRawObserved: "225442619",
-      outAmountRawObserved: "225451000",
     });
+    // USDC -> ... -> USDC: the output is not separable from the input leg
+    expect(c.jupiter!.outAmountRawObserved).toBeUndefined();
+    expect(c.jupiter!.observedNote).toMatch(/cyclic/);
   });
 
   it("refuses the decode when in_amount does not match what moved (synthetic: tampered data)", () => {
@@ -346,7 +348,7 @@ describe("fees: SOL reconciliation", () => {
     expect(c.warnings.some((w) => w.includes("closed to FBJV4"))).toBe(true);
     // swap leg: 199,928 wSOL lamports came in from the pool
     const r = reconcileSol(c, 199_928n);
-    expect(r).toEqual({ expectedDelta: -3_397_065n, observedDelta: -3_397_065n, residualLamports: 0n, status: "reconciled" });
+    expect(r).toEqual({ expectedDelta: -3_397_065n, observedDelta: -3_397_065n, residualLamports: 0n, status: "reconciled", note: null });
   });
 
   it("temp wSOL account created with createAccount and closed in-tx round-trips (Orca buy, 2 signers)", () => {
@@ -381,7 +383,7 @@ describe("fees: SOL reconciliation", () => {
     expect(c.sol.tipsPaid).toBe(100_000);
     expect(c.warnings).toEqual([]);
     const r = reconcileSol(c, -990_000_000n);
-    expect(r).toEqual({ expectedDelta: -1_001_718_840n, observedDelta: -1_001_718_840n, residualLamports: 0n, status: "reconciled" });
+    expect(r).toEqual({ expectedDelta: -1_001_718_840n, observedDelta: -1_001_718_840n, residualLamports: 0n, status: "reconciled", note: null });
   });
 
   it("reports a residual when SOL moved that no term explains", () => {
@@ -430,4 +432,95 @@ describe("registries", () => {
       expect(p.source.length).toBeGreaterThan(3);
     }
   });
+});
+
+describe("regressions from wallet CQwT1byu… (cyclic arbitrage) and observed-output edge cases", () => {
+  const CQ = "CQwT1byuHgjKnL6vzmuNaAywKfDBVxDmFVgsQDBWxcWt";
+  const WSOL = "So11111111111111111111111111111111111111112";
+
+  it.each([
+    ["cq-cyclic-usdc-prefund-2RtKHB", USDC, "462417582"],
+    ["cq-cyclic-usdc-prefund-2BoQAb", USDC, "117921938"],
+    ["cq-cyclic-wsol-prefund-3W5Gaf", WSOL, "9979602101"],
+    ["cq-cyclic-wsol-prefund-4GnwtR", WSOL, "1429036171"],
+    ["cq-cyclic-wsol-persistent-2TCRXR", WSOL, "531210818"],
+    ["cq-cyclic-wsol-persistent-27WrHF", WSOL, "1000000000"],
+    ["cq-cyclic-wsol-persistent-2KFmFc", WSOL, "608532957"],
+  ])("%s: cyclic route never shows a (false) observed output", (name, mint, inAmount) => {
+    const c = parseTransactionCosts(load(name), CQ);
+    expect(c.jupiter).not.toBeNull();
+    expect(c.jupiter!.inAmountRaw).toBe(inAmount);
+    expect(c.jupiter!.inputMint).toBe(mint);
+    expect(c.jupiter!.outputMint).toBe(mint);
+    expect(c.jupiter!.outAmountRawObserved).toBeUndefined();
+    expect(c.jupiter!.observedNote).toMatch(/cyclic/);
+  });
+
+  it("does not use a net balance delta that a top-level pre-funding transfer offsets", () => {
+    // 2RtKHB: top-level transfer of 462,417,582 USDC from 7Zpcb… into the route's source, and the
+    // route pays 462,425,051 back into 7Zpcb…; the balance delta of 7Zpcb… is only +7,469.
+    const c = parseTransactionCosts(load("cq-cyclic-usdc-prefund-2RtKHB"), CQ);
+    expect(c.jupiter!.outAmountRawObserved).not.toBe("7469");
+    expect(c.jupiter!.validatedBy).toBe("inner transfers out of source account");
+  });
+
+  it("reports the gross output of a non-cyclic Pump.fun → SOL route (SOL re-wrapped into wSOL, platform fee taken)", () => {
+    const tx = load("v1-jupiter-pumpfun-to-sol-rewrap");
+    const c = parseTransactionCosts(tx, payerOf(tx));
+    expect(c.jupiter).toMatchObject({
+      instruction: "route_with_attestation",
+      outputMint: WSOL,
+      quotedOutAmountRaw: "15625888",
+      // 15,641,529 deposited into the wSOL destination minus the 15,641 platform fee
+      outAmountRawObserved: "15625888",
+    });
+    expect(c.jupiter!.observedNote).toBeUndefined();
+    // net SOL received from the route (after platform fee); KfHbT5… is an unregistered transfer
+    expect(c.sol.otherTransfersOut.map((t) => t.lamports)).toEqual([70316]);
+    expect(c.tips).toEqual([expect.objectContaining({ service: "Helius Sender", lamports: 10000 })]);
+    expect(reconcileSol(c, 15_625_888n)).toMatchObject({ residualLamports: 0n, status: "reconciled", note: null });
+  });
+
+  it("counts unwrapLamports as input when Jupiter pays native SOL out of the wSOL source", () => {
+    const tx = load("v1-jupiter-sol-in-unwraplamports");
+    const c = parseTransactionCosts(tx, payerOf(tx));
+    expect(c.jupiter).toMatchObject({
+      instruction: "route_with_attestation",
+      inputMint: WSOL,
+      inAmountRaw: "10000000",
+      inAmountRawObserved: "10000000",
+      quotedOutAmountRaw: "41417057183",
+      outAmountRawObserved: "41644650417",
+    });
+  });
+
+  it("token → token route_v2: observed output is the destination's gross receipt", () => {
+    const tx = load("v1-jupiter-route-v2-usdc-to-token");
+    const c = parseTransactionCosts(tx, payerOf(tx));
+    expect(c.jupiter).toMatchObject({ inputMint: USDC, quotedOutAmountRaw: "112135812", outAmountRawObserved: "112135811" });
+  });
+
+  it.each([
+    ["cq-cyclic-wsol-persistent-2TCRXR", 531_290_079n, 531_210_818n, 79_261n],
+    ["cq-cyclic-wsol-persistent-27WrHF", 1_000_022_269n, 1_000_000_000n, 22_269n],
+    ["cq-cyclic-wsol-persistent-2KFmFc", 608_785_040n, 608_532_957n, 252_083n],
+    ["cq-cyclic-wsol-prefund-3W5Gaf", 9_979_635_339n, 9_979_602_101n, 33_238n],
+  ])(
+    "%s: a residual from passing only the output leg is explained, and the route net reconciles",
+    (name, outputLegOnly, inputLeg, routeNet) => {
+      const c = parseTransactionCosts(load(name), CQ);
+      // the wallet's observed SOL (native + wSOL, incl. the persistent wSOL account) is right…
+      expect(c.sol.swapSolOutObserved).toBe(Number(inputLeg));
+      expect(c.sol.swapSolInObserved).toBe(Number(outputLegOnly));
+      expect(c.sol.otherTransfersOut).toEqual([]);
+      // …the residual is exactly the missing input leg, and says so
+      const partial = reconcileSol(c, outputLegOnly);
+      expect(partial.status).toBe("residual");
+      expect(partial.residualLamports).toBe(-inputLeg);
+      expect(partial.note).toMatch(/input leg/);
+      // passing the net of all legs reconciles to the lamport
+      const full = reconcileSol(c, routeNet);
+      expect(full).toMatchObject({ residualLamports: 0n, status: "reconciled", note: null });
+    },
+  );
 });

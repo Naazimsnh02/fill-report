@@ -81,6 +81,8 @@ export interface LegReference {
 
 export interface CrossCheck {
   pool: Address;
+  token: Address; // token whose USD price the candle gives
+  realisedUsd: number | null; // USD price of `token` implied by the user's own fill
   dex: string | null;
   candleStart: number; // unix seconds, 15 s candle
   candleCloseUsd: number;
@@ -149,6 +151,7 @@ export interface FeeAnalysis {
   baseFeeLamports: number;
   priorityFeeLamports: number;
   tipLamports: number;
+  /** Registered terminal fees + other fees in the swap tx (see reconciliation.otherFeesLamports). */
   terminalFeeLamports: number;
   tips: TipLine[];
   computeUnitsConsumed: number | null;
@@ -159,7 +162,12 @@ export interface FeeAnalysis {
   tipUsd: number;
   terminalFeeUsd: number;
   reconciliation: {
-    status: "reconciled" | "residual" | "unavailable";
+    /** reconciled: |residual| ≤ 10k lamports; attributed: residual counted as fees charged outside the pool. */
+    status: "reconciled" | "attributed" | "residual" | "unavailable";
+    /** Fee-sized SOL that left the wallet beyond swap/fees/tips (unregistered transfers + attributed residual). */
+    otherFeesLamports: number;
+    otherTransfers: { destination: string; lamports: number }[];
+    note: string | null;
     residualLamports: number | null;
     observedDeltaLamports: number | null;
     expectedDeltaLamports: number | null;

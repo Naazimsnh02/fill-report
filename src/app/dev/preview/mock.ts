@@ -68,7 +68,7 @@ function feeAnalysis(s: Scenario, outToken: string, outAmount: number): FeeAnaly
   if (s.feesUnavailable) {
     return {
       available: false, error: "RPC timeout", txIndex: null, failed: false, walletIsFeePayer: true, baseFeeLamports: 0, priorityFeeLamports: 0, tipLamports: 0, terminalFeeLamports: 0, tips: [], computeUnitsConsumed: null, router: null, solUsd: null, baseFeeUsd: 0, priorityFeeUsd: 0, tipUsd: 0, terminalFeeUsd: 0,
-      reconciliation: { status: "unavailable", residualLamports: null, observedDeltaLamports: null, expectedDeltaLamports: null, rentDepositedLamports: 0, rentRefundedLamports: 0, otherTransfersOutLamports: 0 },
+      reconciliation: { status: "unavailable", residualLamports: null, observedDeltaLamports: null, expectedDeltaLamports: null, rentDepositedLamports: 0, rentRefundedLamports: 0, otherTransfersOutLamports: 0 , otherFeesLamports: 0, otherTransfers: [], note: null},
       jupiter: null, warnings: [],
     };
   }
@@ -106,7 +106,7 @@ function feeAnalysis(s: Scenario, outToken: string, outAmount: number): FeeAnaly
       expectedDeltaLamports: expected,
       rentDepositedLamports: rentDeposited,
       rentRefundedLamports: 0,
-      otherTransfersOutLamports: 0,
+      otherTransfersOutLamports: 0, otherFeesLamports: 0, otherTransfers: [], note: null,
     },
     jupiter: s.jupiter
       ? { slippageBps: 300, platformFeeBps: 0, quotedOutRaw: String(quoted), receivedOutRaw: String(Math.round(outAmount * 10 ** decimals)), shortfallVsQuoteBps: 39.8 }
@@ -173,6 +173,8 @@ function build(s: Scenario, i: number): SwapAnalysis {
           ? null
           : {
               pool: addr(),
+              token: from === T.SOL || from === T.USDC ? to : from,
+              realisedUsd: null,
               dex: "Orca Whirlpool",
               candleStart: timestamp - (timestamp % 15),
               candleCloseUsd: USD[from === T.SOL || from === T.USDC ? to : from] * 1.0004,

@@ -218,7 +218,7 @@ export function fees(p: Partial<FeeAnalysis> = {}): FeeAnalysis {
       expectedDeltaLamports: 0,
       rentDepositedLamports: 0,
       rentRefundedLamports: 0,
-      otherTransfersOutLamports: 0,
+      otherTransfersOutLamports: 0, otherFeesLamports: 0, otherTransfers: [], note: null,
     },
     jupiter: null,
     warnings: [],
