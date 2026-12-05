@@ -1,0 +1,38 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+/build
+dist/
+
+# misc
+.DS_Store
+*.pem
+*.log
+npm-debug.log*
+.pnpm-debug.log*
+
+# env files: never commit secrets
+.env
+.env.*
+!.env.example
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# Private planning docs (hackathon rules, idea research)
+docs/
+
+# local scratch
+.scratch/

@@ -1,0 +1,258 @@
+import Big from "./big";
+import type { Confidence, CrossCheck, Leg, LegAnalysis, LegReference, PoolTrade, ReferenceEvidenceTrade } from "./types";
+
+/**
+ * Pre-trade reference price for one hop (pool-native, no USD involved).
+ *
+ * The benchmark is the price in the SAME pool just before the user's trade,
+ * read from other people's trades in strictly earlier slots (so it can't
+ * contain the user's own fill or a same-block front-run). Taking the mid of
+ * recent trades on both sides removes the LP-fee "bounce" between buys and sells.
+ *
+ * Rates are always expressed in the user's direction: toToken received per fromToken spent.
+ */
+
+export const REF_PARAMS = {
+  /** Only trades within this many slots of the newest eligible trade are used. */
+  clusterSlots: 20,
+  /** Up to this many most-recent trades per side feed the median. */
+  perSide: 3,
+  /** Older than this (seconds) → no usable reference (LOW, excluded). */
+  maxAgeSeconds: 60,
+  /** HIGH needs the newest reference trade within this many slots. */
+  highMaxAgeSlotsMajor: 5,
+  highMaxAgeSlotsLongTail: 20,
+  /** HIGH needs at least this many trades in the minute before the fill. */
+  highMinTradesPrior60s: 3,
+  /** HIGH needs the reference's own uncertainty below this. */
+  highMaxBandBps: 150,
+  /** Default band when only one side traded recently (pool fee unknown). */
+  oneSidedMinBandBps: 50,
+  /** Cross-check disagreement tolerance: max(this, 2 × band). */
+  crossCheckMinToleranceBps: 100,
+} as const;
+
+/** Tokens treated as "major" quote assets on Solana. */
+export const ANCHORS = new Set([
+  "So11111111111111111111111111111111111111112", // wSOL
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+]);
+export const STABLES = new Set([
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+]);
+
+export const isMajorPair = (a: string, b: string) => ANCHORS.has(a) && ANCHORS.has(b);
+
+function median(xs: Big[]): Big {
+  const s = [...xs].sort((a, b) => a.cmp(b));
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : s[m - 1].plus(s[m]).div(2);
+}
+
+const bps = (x: Big) => Number(x.times(10_000));
+
+/** Rate implied by a pool trade, in the user's direction (to per from). Null if unrelated/degenerate. */
+export function rateInDirection(t: PoolTrade, from: string, to: string): { side: "same" | "opposite"; rate: Big } | null {
+  try {
+    const fa = new Big(t.fromAmount);
+    const ta = new Big(t.toAmount);
+    if (fa.lte(0) || ta.lte(0)) return null;
+    let r: { side: "same" | "opposite"; rate: Big } | null = null;
+    if (t.fromToken === from && t.toToken === to) r = { side: "same", rate: ta.div(fa) };
+    else if (t.fromToken === to && t.toToken === from) r = { side: "opposite", rate: fa.div(ta) };
+    return r && r.rate.gt(0) ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface ReferenceInput {
+  leg: Leg;
+  poolTrades: PoolTrade[];
+  /** Exclusive upper bound on slots; min(user slot, detected front-run slot). */
+  cutoffSlot: number;
+  /** Transactions never to use as reference (user's own, attacker's). */
+  excludeTx: Set<string>;
+}
+
+export function computeReference({ leg, poolTrades, cutoffSlot, excludeTx }: ReferenceInput): LegReference {
+  const eligible: { t: PoolTrade; side: "same" | "opposite"; rate: Big }[] = [];
+  for (const t of poolTrades) {
+    if (t.slot >= cutoffSlot || excludeTx.has(t.txHash) || t.anomalous) continue;
+    const r = rateInDirection(t, leg.fromToken, leg.toToken);
+    if (r) eligible.push({ t, ...r });
+  }
+  const tradesPrior60s = eligible.filter((e) => e.t.timestamp >= leg.timestamp - 60).length;
+
+  const none: LegReference = {
+    method: "none",
+    rate: null,
+    ageSlots: null,
+    ageSeconds: null,
+    tradesPrior60s,
+    bandBps: null,
+    evidence: [],
+    cutoffSlot,
+  };
+  if (eligible.length === 0) return none;
+
+  // Newest first by slot, then by timestamp as a tiebreak.
+  eligible.sort((a, b) => b.t.slot - a.t.slot || b.t.timestamp - a.t.timestamp);
+  const newestSlot = eligible[0].t.slot;
+  const cluster = eligible.filter((e) => e.t.slot >= newestSlot - REF_PARAMS.clusterSlots);
+  const same = cluster.filter((e) => e.side === "same").slice(0, REF_PARAMS.perSide);
+  const opp = cluster.filter((e) => e.side === "opposite").slice(0, REF_PARAMS.perSide);
+  const used = [...same, ...opp];
+
+  const dispersionBps = (xs: Big[]) => {
+    if (xs.length < 2) return 0;
+    const s = [...xs].sort((a, b) => a.cmp(b));
+    const m = median(xs);
+    return bps(s[s.length - 1].minus(s[0]).div(2).div(m));
+  };
+
+  let method: LegReference["method"];
+  let rate: Big;
+  let band: number;
+  if (same.length && opp.length) {
+    const ms = median(same.map((e) => e.rate));
+    const mo = median(opp.map((e) => e.rate));
+    // Geometric mid of the two sides, computed exactly with big.js (sqrt keeps DP precision).
+    rate = ms.times(mo).sqrt();
+    const halfSpread = bps(mo.minus(ms).abs().div(2).div(rate));
+    band = Math.max(halfSpread, dispersionBps(same.map((e) => e.rate)), dispersionBps(opp.map((e) => e.rate)));
+    method = "two-sided-mid";
+  } else {
+    const side = same.length ? same : opp;
+    rate = median(side.map((e) => e.rate));
+    band = Math.max(REF_PARAMS.oneSidedMinBandBps, dispersionBps(side.map((e) => e.rate)));
+    method = same.length ? "one-sided-same" : "one-sided-opposite";
+  }
+
+  const newestUsed = used.reduce((a, b) => (b.t.slot > a.t.slot ? b : a));
+  const evidence: ReferenceEvidenceTrade[] = used.map((e) => ({
+    txHash: e.t.txHash,
+    slot: e.t.slot,
+    side: e.side,
+    rate: e.rate.toPrecision(12),
+    volumeUsd: e.t.volumeUsd,
+  }));
+
+  return {
+    method,
+    rate: rate.toPrecision(15),
+    ageSlots: leg.slot - newestUsed.t.slot,
+    ageSeconds: Math.max(0, leg.timestamp - newestUsed.t.timestamp),
+    tradesPrior60s,
+    bandBps: Math.round(band * 10) / 10,
+    evidence,
+    cutoffSlot,
+  };
+}
+
+/**
+ * Cross-check: compare the USD price of the hop's non-stable token implied by
+ * the pre-trade reference with an independent pool's 15 s candle close.
+ * `otherUsd` is CoinGecko's USD price for the other token on the user's trade.
+ */
+export function buildCrossCheck(args: {
+  leg: Leg;
+  reference: LegReference;
+  checkToken: string; // token whose USD price the candle gives (leg.fromToken or leg.toToken)
+  candle: { pool: string; dex: string | null; start: number; closeUsd: number };
+}): CrossCheck | null {
+  const { leg, reference, checkToken, candle } = args;
+  if (!reference.rate || !(candle.closeUsd > 0)) return null;
+  const ref = Number(reference.rate);
+  let implied: number | null = null;
+  if (checkToken === leg.toToken && leg.fromUsd) implied = leg.fromUsd / ref;
+  else if (checkToken === leg.fromToken && leg.toUsd) implied = ref * leg.toUsd;
+  if (implied === null || !Number.isFinite(implied) || implied <= 0) return null;
+  const diffBps = (implied / candle.closeUsd - 1) * 10_000;
+  const tolerance = Math.max(REF_PARAMS.crossCheckMinToleranceBps, 2 * (reference.bandBps ?? 0));
+  return {
+    pool: candle.pool,
+    dex: candle.dex,
+    candleStart: candle.start,
+    candleCloseUsd: candle.closeUsd,
+    impliedUsd: implied,
+    diffBps: Math.round(diffBps * 10) / 10,
+    agrees: Math.abs(diffBps) <= tolerance,
+  };
+}
+
+/** Grade a hop's evidence. Reasons are user-facing. */
+export function gradeLeg(leg: Leg, ref: LegReference, cross: CrossCheck | null, poolDataOk: boolean): { confidence: Confidence; reasons: string[] } {
+  const reasons: string[] = [];
+  if (!poolDataOk) return { confidence: "low", reasons: ["Pool trades around the fill could not be loaded"] };
+  if (leg.anomalous) return { confidence: "low", reasons: ["CoinGecko flagged this trade as anomalous"] };
+  if (ref.method === "none" || ref.ageSeconds === null)
+    return { confidence: "low", reasons: ["No other trades in this pool shortly before the fill, so there is no reference price"] };
+  if (ref.ageSeconds > REF_PARAMS.maxAgeSeconds)
+    return { confidence: "low", reasons: [`Newest reference trade is ${ref.ageSeconds}s old (limit ${REF_PARAMS.maxAgeSeconds}s)`] };
+
+  const major = isMajorPair(leg.fromToken, leg.toToken);
+  const maxSlots = major ? REF_PARAMS.highMaxAgeSlotsMajor : REF_PARAMS.highMaxAgeSlotsLongTail;
+  let high = true;
+  if (ref.method !== "two-sided-mid") {
+    high = false;
+    reasons.push("Only one side traded just before the fill, so the reference may include the pool fee");
+  }
+  if ((ref.ageSlots ?? Infinity) > maxSlots) {
+    high = false;
+    reasons.push(`Reference is ${ref.ageSlots} slots old (high confidence needs ≤ ${maxSlots})`);
+  }
+  if (ref.tradesPrior60s < REF_PARAMS.highMinTradesPrior60s) {
+    high = false;
+    reasons.push(`Only ${ref.tradesPrior60s} trade(s) in this pool in the prior minute`);
+  }
+  if ((ref.bandBps ?? Infinity) > REF_PARAMS.highMaxBandBps) {
+    high = false;
+    reasons.push(`Reference uncertainty ±${ref.bandBps} bps is wide`);
+  }
+  if (cross && !cross.agrees) {
+    high = false;
+    reasons.push(`Independent pool disagrees by ${Math.abs(cross.diffBps).toFixed(0)} bps`);
+  }
+  if (high)
+    reasons.push(cross ? "Two-sided pre-trade mid, fresh, and an independent pool agrees" : "Two-sided pre-trade mid and fresh (no independent pool to cross-check)");
+  return { confidence: high ? "high" : "medium", reasons };
+}
+
+/**
+ * Cost of one hop against its reference.
+ *   realised = toAmount / fromAmount
+ *   costBps  = (1 − realised / reference) × 10 000      (positive = worse than reference)
+ *   costIn   = fromAmount − toAmount / reference         (in fromToken units)
+ *   costUsd  = costIn × CoinGecko USD price of fromToken (display conversion only)
+ */
+export function costLeg(leg: Leg, ref: LegReference): Pick<LegAnalysis, "realisedRate" | "costBps" | "costInputUnits" | "costUsd"> & { bandUsd: number | null } {
+  const from = new Big(leg.fromAmount);
+  const to = new Big(leg.toAmount);
+  const realised = from.gt(0) ? to.div(from) : new Big(0);
+  if (!ref.rate || from.lte(0) || !new Big(ref.rate).gt(0)) {
+    return { realisedRate: realised.toPrecision(12), costBps: null, costInputUnits: null, costUsd: null, bandUsd: null };
+  }
+  const r = new Big(ref.rate);
+  const costBps = Number(new Big(1).minus(realised.div(r)).times(10_000));
+  const costIn = from.minus(to.div(r));
+  let costUsd: number | null = null;
+  let notional: number | null = null;
+  if (leg.fromUsd !== null) {
+    costUsd = Number(costIn) * leg.fromUsd;
+    notional = Number(from) * leg.fromUsd;
+  } else if (leg.toUsd !== null) {
+    costUsd = Number(from.times(r).minus(to)) * leg.toUsd;
+    notional = Number(from.times(r)) * leg.toUsd;
+  }
+  const bandUsd = notional !== null && ref.bandBps !== null ? (notional * ref.bandBps) / 10_000 : null;
+  return {
+    realisedRate: realised.toPrecision(12),
+    costBps: Math.round(costBps * 100) / 100,
+    costInputUnits: costIn.toPrecision(12),
+    costUsd,
+    bandUsd,
+  };
+}
