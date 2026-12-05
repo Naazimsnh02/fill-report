@@ -32,7 +32,7 @@ export default async function Image({ params }: { params: Promise<{ token: strin
             <span style={{ fontSize: 30, color: "#8b93a1" }}>Hidden cost of {c.swapsAnalysed} swaps · last {c.days} days</span>
             <span style={{ fontSize: 120, fontWeight: 700, marginTop: 8 }}>{usd(c.totalUsd)}</span>
             <span style={{ fontSize: 28, color: "#8b93a1" }}>
-              {c.costBpsOfVolume !== null ? `${(c.costBpsOfVolume / 100).toFixed(2)}% of ${usd(c.volumeUsd)} volume · ` : ""}± {usd(c.bandUsd)} reference uncertainty
+              ± {usd(c.bandUsd)} reference uncertainty · {usd(c.volumeUsd)} priced volume
             </span>
             <div style={{ display: "flex", gap: 40, marginTop: 56 }}>
               {parts.map(([label, v, color]) => (

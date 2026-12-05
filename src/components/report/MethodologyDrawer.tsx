@@ -6,7 +6,7 @@ import { Drawer } from "@/components/ui/Drawer";
 const ITEMS: { title: string; body: string }[] = [
   {
     title: "Pre-trade reference",
-    body: "For each hop we take other traders’ fills in the same pool from slots strictly before yours (so neither your fill nor a same-block front-run can leak in). The reference is the median of the most recent trades on both sides; using both sides cancels the LP-fee bounce. The spread of those trades gives the ± band.",
+    body: "For each hop we take other traders’ fills in the same pool from slots strictly before yours (so neither your fill nor a same-block front-run can leak in). The reference is the mid of the most recent buys and sells; using both sides cancels the pool-fee bounce. The ± band comes from their spread, widened when the newest trade is stale.",
   },
   {
     title: "Price cost",
@@ -14,15 +14,15 @@ const ITEMS: { title: string; body: string }[] = [
   },
   {
     title: "Confidence and exclusions",
-    body: "High: fresh two-sided reference from an active pool (and, where one exists, an independent pool’s 15-second candle within tolerance). Medium: usable but one-sided, older or thinly traded. Low: no fair benchmark — the fill is shown and labelled, but its price cost is left out of every total, with the reason.",
+    body: "High: fresh two-sided reference from an active pool (and, where one exists, an independent pool’s 15-second candle within tolerance). Medium: usable but one-sided, older or thinly traded. Excluded: no fair benchmark (none in the prior 60 s, band over ±5%, too thin, flagged by CoinGecko, or a cyclic route). The fill is shown and labelled, but its price cost is left out of every total, with the reason.",
   },
   {
     title: "Sandwiches",
-    body: "Confirmed: a front-run and back-run by the same signer in the same block around your fill, with block positions. Probable: linked by program instead of signer. Extraction is the attacker’s profit × your pro-rata share — a lower bound. Unverified leads are shown but never counted.",
+    body: "A front-run and back-run around your fill, linked by the same signer (or the same bot program under strict conditions), with order proven by position in the block. Confirmed: all three in one slot, within 5 positions. Probable: strictly ordered across nearby slots. Extraction is the attacker’s profit × your pro-rata share, a lower bound. Unverified leads are shown but never counted.",
   },
   {
     title: "Fees, tips and reconciliation",
-    body: "Base and priority fees come from the transaction (counted only when this wallet paid them). Tips are transfers to tip accounts published by the landing services themselves. We then reconcile your SOL balance change against fees, tips, rent and transfers; anything unexplained is shown as a residual.",
+    body: "Base and priority fees come from the transaction (counted only when this wallet paid them). Tips are transfers to tip accounts published by the landing services themselves. We then reconcile your SOL balance change against the swap, fees, tips and rent. Fee-sized SOL sent elsewhere is counted as terminal & protocol fees (capped at 3% of the swap); anything else unexplained is shown as a residual and not counted.",
   },
   {
     title: "Coverage",

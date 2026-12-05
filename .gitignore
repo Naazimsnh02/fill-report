@@ -36,3 +36,5 @@ docs/
 
 # local scratch
 .scratch/
+
+.vercel

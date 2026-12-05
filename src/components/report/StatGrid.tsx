@@ -44,23 +44,28 @@ export function StatGrid({ summary }: { summary: ReportSummary }) {
         hint="Confirmed and probable sandwiches count in totals. Unverified leads are shown but not counted."
       />
       <Stat
-        label="Every lamport accounted for"
+        label="SOL flow reconciled"
         value={
           <>
             {integer(s.reconciled)}
             <span className="text-sm font-normal text-faint"> / {integer(s.feesAvailable)}</span>
           </>
         }
-        sub={s.withResidual ? `${s.withResidual} with an unexplained residual` : "transactions reconciled"}
-        hint="Your observed SOL balance change matched fees + tips + rent + transfers to the lamport."
+        sub={`${s.reconciledExact} exact · ${s.reconciledAttributed} fees attributed${s.withResidual ? ` · ${s.withResidual} unexplained` : ""}`}
+        hint="Exact: the wallet's SOL change matched swap + fees + tips + rent to within 10,000 lamports. Attributed: the rest was fee-sized SOL sent outside the swap, counted as terminal & protocol fees. Unexplained residuals are shown and not counted."
       />
       <Stat label="Fees" value={usd(feesUsd)} sub="base + priority + terminal" hint="Base and priority fees only when this wallet paid the fee." />
       <Stat label="Tips" value={usd(s.breakdown.tipsUsd)} sub={s.tippedAndSandwiched ? `${s.tippedAndSandwiched} tipped and still sandwiched` : "Jito and landing services"} />
       <Stat
-        label="Failed transactions"
-        value={integer(s.failedCount)}
-        sub={`${s.confidence.high} high · ${s.confidence.medium} medium · ${s.confidence.low} low confidence`}
-        hint="Failed transactions still pay fees."
+        label="Price evidence"
+        value={
+          <>
+            {integer(s.swapsIncluded)}
+            <span className="text-sm font-normal text-faint"> / {integer(s.swapsAnalysed)}</span>
+          </>
+        }
+        sub={`${s.includedConfidence.high} high · ${s.includedConfidence.medium} medium · ${s.swapsExcluded} excluded${s.failedCount ? ` · ${s.failedCount} failed tx` : ""}`}
+        hint="Swaps whose price cost is counted, by confidence. Excluded swaps are listed with the reason and left out of the price total."
       />
     </section>
   );

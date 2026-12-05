@@ -47,7 +47,7 @@ async function Card({ params }: { params: Promise<{ token: string }> }) {
       </p>
       <p className="num mt-1 text-5xl font-semibold tracking-tight">{usd(c.totalUsd)}</p>
       <p className="mt-2 text-sm text-muted">
-        {c.costBpsOfVolume !== null && <>{(c.costBpsOfVolume / 100).toFixed(2)}% of {usd(c.volumeUsd)} volume · </>}± {usd(c.bandUsd)} reference uncertainty
+        ± {usd(c.bandUsd)} reference uncertainty{c.costBpsOfVolume !== null && <> · price impact + sandwiches were {(c.costBpsOfVolume / 100).toFixed(2)}% of {usd(c.volumeUsd)} priced volume</>}
       </p>
       <dl className="mt-8 grid gap-3 sm:grid-cols-2">
         {rows.map(([k, v]) => (

@@ -91,7 +91,9 @@ export interface ReportSummary {
   p90CostBps: number | null;
   sandwiches: { confirmed: number; probable: number; unverified: number };
   feesAvailable: number; // swaps with RPC fee data
-  reconciled: number;
+  reconciled: number; // exact + attributed
+  reconciledExact: number;
+  reconciledAttributed: number;
   withResidual: number;
   failedCount: number;
   byVenue: VenueRow[];
@@ -99,6 +101,8 @@ export interface ReportSummary {
   worst: string[]; // tx hashes of the worst fills by USD
   tippedAndSandwiched: number;
   confidence: { high: number; medium: number; low: number };
+  /** Confidence among swaps whose price cost is in the totals. */
+  includedConfidence: { high: number; medium: number };
 }
 
 export function quantile(sorted: number[], q: number): number | null {
@@ -118,6 +122,9 @@ export function summarise(rows: SwapAnalysis[]): ReportSummary {
   let included = 0;
   let feesAvailable = 0;
   let reconciled = 0;
+  let reconciledExact = 0;
+  let reconciledAttributed = 0;
+  const includedConf = { high: 0, medium: 0 };
   let withResidual = 0;
   let tippedAndSandwiched = 0;
   let includedSandwichUsd = 0;
@@ -143,6 +150,8 @@ export function summarise(rows: SwapAnalysis[]): ReportSummary {
 
     if (r.included) {
       included++;
+      if (r.confidence === "high") includedConf.high++;
+      else if (r.confidence === "medium") includedConf.medium++;
       includedSandwichUsd += r.sandwichUsd;
       volume += r.swap.notionalUsd ?? 0;
       b.impactUsd += r.impactUsd ?? 0;
@@ -168,6 +177,8 @@ export function summarise(rows: SwapAnalysis[]): ReportSummary {
       b.tipsUsd += f.tipUsd;
       b.terminalFeeUsd += f.terminalFeeUsd;
       if (f.reconciliation.status === "reconciled" || f.reconciliation.status === "attributed") reconciled++;
+      if (f.reconciliation.status === "reconciled") reconciledExact++;
+      if (f.reconciliation.status === "attributed") reconciledAttributed++;
       if (f.reconciliation.status === "residual") withResidual++;
       if (f.tipLamports > 0 && r.sandwichUsd > 0) tippedAndSandwiched++;
     }
@@ -203,6 +214,8 @@ export function summarise(rows: SwapAnalysis[]): ReportSummary {
     sandwiches: sand,
     feesAvailable,
     reconciled,
+    reconciledExact,
+    reconciledAttributed,
     withResidual,
     failedCount: rows.filter((r) => r.fees?.failed).length,
     byVenue: finish(venue),
@@ -210,6 +223,7 @@ export function summarise(rows: SwapAnalysis[]): ReportSummary {
     worst,
     tippedAndSandwiched,
     confidence: conf,
+    includedConfidence: includedConf,
   };
 }
 
@@ -291,7 +305,7 @@ export function recommend(rows: SwapAnalysis[]): Recommendation[] {
         lead +
         (medSetting !== null ? ` Your median Jupiter setting was ${pct(medSetting)}.` : "") +
         (basis === "quote-shortfall" ? " Fills that broke your setting reverted and are not in this sample, so treat the cap as a floor to test, not a guarantee." : "") +
-        (reverted.length ? ` ${reverted.length} sandwiched fill(s) would have reverted instead of filling.` : ""),
+        (reverted.length ? ` ${reverted.length} sandwiched fill${reverted.length > 1 ? "s" : ""} would likely have reverted instead of filling.` : ""),
       slippageBps: cap,
       basis,
       scope,

@@ -6,7 +6,7 @@ const DESCRIPTIONS: Record<(typeof COST_CATEGORIES)[number]["key"], string> = {
   priority: "Compute-unit price you paid to be scheduled",
   tips: "Jito and other landing-service tips",
   base: "The fixed signature fee",
-  terminal: "Transfers to known trading-terminal fee wallets",
+  terminal: "Fees charged on top of the swap: trading terminals, protocol and creator fees",
 };
 
 export function WhatWeMeasure() {

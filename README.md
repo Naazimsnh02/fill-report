@@ -4,7 +4,8 @@
 
 Built for the CoinGecko × Solana "Long Tail" hackathon, Trading & Financial Markets track. **All code is new work from 1 Dec 2026.**
 
-- **Live app:** _added on deploy_
+- **Live app:** https://fill-report.vercel.app
+- **Example share card:** [a sample wallet's card](https://fill-report.vercel.app/s/eyJ2IjoxLCJ3YWxsZXQiOiJDSDY1YlVXVzFTanVZQzFZRVFVcEM2a0x0Uk1wVHE0aHR4UjJnZ0IySDVVTCIsImZyb21TZWMiOjE3OTM5MDYxNzIsInRvU2VjIjoxNzk2NDk4MTcyLCJkYXlzIjozMCwidG90YWxVc2QiOjU1OC40OTE4NTc0MTUxMzcsImJhbmRVc2QiOjEwOC4wNTk5MjQyMjg0ODkzNiwiaW1wYWN0VXNkIjozNzguNjYyODA3MDcxNjY3MSwic2FuZHdpY2hVc2QiOjE3LjE1NzA3MDM4ODkwOTM1NCwiZmVlc1VzZCI6MC4wNzgwOTY4ODk1MzM3ODYzNSwidGlwc1VzZCI6MC40MDk5MDM1MTcyNDQ3MDkxLCJ0ZXJtaW5hbFVzZCI6MTYyLjE4Mzk3OTU0Nzc4MjEyLCJzd2Fwc0FuYWx5c2VkIjoxNTAsInN3YXBzSW5jbHVkZWQiOjExNywidm9sdW1lVXNkIjoyMDI3My4wMDY4MjU3ODIwMzUsImNvc3RCcHNPZlZvbHVtZSI6MTk1LjI0LCJzYW5kd2ljaGVzIjoyLCJ2ZXJpZmllZE93bmVyIjpmYWxzZSwiY3JlYXRlZEF0IjoxNzk2NDk4MjQ2NDk2LCJleHAiOjE4MDQyNzQyNDY0OTZ9.qzYhAOHCdZK76r4qy3Qt_8-L1K8bI9ZYgy9mH-qoHOk)
 - **Demo video (3 min):** _added on submission_
 - **Methodology:** [METHODOLOGY.md](METHODOLOGY.md), also rendered in the app at `/methodology`
 
@@ -24,7 +25,7 @@ Each is invisible on its own. Fill Report adds them up per wallet and shows **ho
 
 | | |
 |---|---|
-| **Paste any wallet** or pick a sample | No wallet or funds needed. Sample wallets open a saved report (with a "Run it live" link), so a demo never depends on live API quotas |
+| **Paste any wallet** or pick a sample | No wallet or funds needed. Sample wallets open a saved report (with a "Run it live" link), so the headline, breakdown and evidence tables load without live API calls. The drawer's candle chart and "Fix it" are always live |
 | **Read the headline** | Total hidden cost with a ± band, the share of your volume it was measured on, and a breakdown bar |
 | **Open any fill** | Evidence drawer: the reference trades with Solscan links, the reference rate and age, cost in bps, USD and tokens, the independent pool's 15 s candles, fees, tips, lamport reconciliation and the Jupiter quote check |
 | **See a sandwich** | Front-run, your fill and back-run with their slots and positions in the block, the attacker's profit and your share |
@@ -35,10 +36,16 @@ Each is invisible on its own. Fill Report adds them up per wallet and shows **ho
 
 ## Run it locally
 
-You need Node.js ≥ 20, pnpm, and three keys: CoinGecko Pro, Helius, and optionally Jupiter.
+You need Node.js ≥ 20 and pnpm (`corepack enable` installs the pinned version), plus keys:
+- **CoinGecko, paid plan.** The onchain wallet-trades endpoint isn't available on the free Demo plan.
+- **Helius**, the free tier is enough.
+- **Jupiter** (optional), only for "Fix it".
+
+No keys? The sample wallets still open their saved reports; live analysis needs the keys.
 
 ```bash
 git clone <this repo> && cd fill-report
+corepack enable
 pnpm install
 cp .env.example .env        # then fill in the keys (see below)
 pnpm dev                    # http://localhost:3000
@@ -50,7 +57,7 @@ pnpm dev                    # http://localhost:3000
 | `COINGECKO_API_BASE_URL` | Defaults to `https://pro-api.coingecko.com/api/v3` | |
 | `HELIUS_API_KEY` | Fees, tips, block position, reconciliation, simulation | helius.dev |
 | `JUPITER_API_KEY` | The simulated "fix it" swap only | portal.jup.ag |
-| `SESSION_SECRET` | Signing SIWS sessions and share links (32+ random chars) | `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` |
+| `SESSION_SECRET` | Signing SIWS sessions and share links (32+ random chars). Optional locally; set it in production | `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` |
 
 Other commands:
 

@@ -60,7 +60,7 @@ export function HeroTotal({
           <p id="hero-total-label" className="flex items-center gap-1.5 text-[13px] text-muted">
             {isImprovement ? "Net price improvement" : "Hidden cost of your fills"}
             <Tooltip
-              content="Sum of price cost vs the pre-trade reference (included fills only), evidenced sandwich extraction, priority fees, tips, base fees and terminal fees."
+              content="Sum of price cost vs the pre-trade reference (included fills only), evidenced sandwich extraction, priority fees, tips, base fees and terminal fees. 1 bps = 0.01%."
             >
               <CircleQuestionMark aria-label="What is included" className="size-3.5 text-faint" />
             </Tooltip>

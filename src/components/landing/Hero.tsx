@@ -10,7 +10,7 @@ export function Hero({ connectSlot }: { connectSlot?: ReactNode }) {
       </h1>
       <p className="mt-5 max-w-2xl text-pretty text-base leading-relaxed text-muted">
         Each fill is priced against the pool’s pre-trade price, then split into price impact, sandwich extraction,
-        priority fees and tips. Every number links to the on-chain evidence behind it.
+        terminal fees, priority fees and tips. Every number links to the on-chain evidence behind it.
       </p>
       <div className="mt-9">
         <WalletForm connectSlot={connectSlot} />
