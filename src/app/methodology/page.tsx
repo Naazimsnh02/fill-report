@@ -24,13 +24,13 @@ async function methodologyHtml() {
 export default async function MethodologyPage() {
   const html = await methodologyHtml();
   return (
-    <div className="mx-auto w-full max-w-3xl flex-1 px-5 py-8">
+    <div className="mx-auto w-full max-w-5xl flex-1 px-5 py-8">
       <header className="mb-10 flex items-center justify-between">
         <Logo />
         <Link href="/" className="text-[13px] text-muted hover:text-fg">Analyse a wallet</Link>
       </header>
       <CalibrationPanel />
-      <article className="prose-fr" dangerouslySetInnerHTML={{ __html: html }} />
+      <article className="prose-fr max-w-3xl" dangerouslySetInnerHTML={{ __html: html }} />
       <footer className="mt-12 border-t border-line pt-6">
         <CoinGeckoAttribution />
       </footer>
