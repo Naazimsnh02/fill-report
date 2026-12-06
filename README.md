@@ -44,7 +44,7 @@ You need Node.js ≥ 20 and pnpm (`corepack enable` installs the pinned version)
 No keys? The sample wallets still open their saved reports; live analysis needs the keys.
 
 ```bash
-git clone <this repo> && cd fill-report
+git clone https://github.com/Naazimsnh02/fill-report.git && cd fill-report
 corepack enable
 pnpm install
 cp .env.example .env        # then fill in the keys (see below)
