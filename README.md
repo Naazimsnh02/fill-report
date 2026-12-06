@@ -6,7 +6,7 @@ Built for the CoinGecko × Solana "Long Tail" hackathon, Trading & Financial Mar
 
 - **Live app:** https://fill-report.vercel.app
 - **Example share card:** [a sample wallet's card](https://fill-report.vercel.app/s/eyJ2IjoxLCJ3YWxsZXQiOiJDSDY1YlVXVzFTanVZQzFZRVFVcEM2a0x0Uk1wVHE0aHR4UjJnZ0IySDVVTCIsImZyb21TZWMiOjE3OTM5MDYxNzIsInRvU2VjIjoxNzk2NDk4MTcyLCJkYXlzIjozMCwidG90YWxVc2QiOjU1OC40OTE4NTc0MTUxMzcsImJhbmRVc2QiOjEwOC4wNTk5MjQyMjg0ODkzNiwiaW1wYWN0VXNkIjozNzguNjYyODA3MDcxNjY3MSwic2FuZHdpY2hVc2QiOjE3LjE1NzA3MDM4ODkwOTM1NCwiZmVlc1VzZCI6MC4wNzgwOTY4ODk1MzM3ODYzNSwidGlwc1VzZCI6MC40MDk5MDM1MTcyNDQ3MDkxLCJ0ZXJtaW5hbFVzZCI6MTYyLjE4Mzk3OTU0Nzc4MjEyLCJzd2Fwc0FuYWx5c2VkIjoxNTAsInN3YXBzSW5jbHVkZWQiOjExNywidm9sdW1lVXNkIjoyMDI3My4wMDY4MjU3ODIwMzUsImNvc3RCcHNPZlZvbHVtZSI6MTk1LjI0LCJzYW5kd2ljaGVzIjoyLCJ2ZXJpZmllZE93bmVyIjpmYWxzZSwiY3JlYXRlZEF0IjoxNzk2NDk4MjQ2NDk2LCJleHAiOjE4MDQyNzQyNDY0OTZ9.qzYhAOHCdZK76r4qy3Qt_8-L1K8bI9ZYgy9mH-qoHOk)
-- **Demo video (3 min):** _added on submission_
+- **Demo video (3 min):** https://youtu.be/SsIf7zKcC6c
 - **Methodology:** [METHODOLOGY.md](METHODOLOGY.md), also rendered in the app at `/methodology`
 
 ![Report overview](readme-assets/report.jpg)
